@@ -79,7 +79,13 @@ export function renderGDELT(articles) {
   if (!el) return;
   // null = fetch failed. The old code folded that into "No GDELT events yet",
   // which read as a quiet world while the feed was actually down.
-  if (articles == null) { el.innerHTML = '<div class="panel-empty">GDELT unreachable — retrying…</div>'; return; }
+  if (articles == null) {
+    /* Distinguish a rate limiter from an outage: a 429 is not "unreachable". */
+    const limited = Date.now() < gdeltBackoffUntil;
+    el.innerHTML = '<div class="panel-empty">' +
+      (limited ? "GDELT rate limited — backing off…" : "GDELT unreachable — retrying…") + "</div>";
+    return;
+  }
   if (!articles.length) { el.innerHTML = '<div class="panel-empty">No GDELT events in the current window</div>'; return; }
   let html = "";
   setThreatInput("conflicts", articles.length);

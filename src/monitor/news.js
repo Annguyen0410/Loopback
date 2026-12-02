@@ -37,7 +37,17 @@ export const sourceNames = () => ALL_SOURCES.map(s => s.name);
 /** Extract the first non-empty text for any of `names` inside `node`. */
 function textOf(node, ...names) {
   for (const n of names) {
-    const el = node.querySelector(n);
+    let el = null;
+    /* Namespaced RSS dates are written "dc:date". querySelector reads the colon as a pseudo-class and
+       THROWS a SyntaxError DOMException — and one dateless item used to take the whole news round down:
+       every headline lost, ticker empty, TOP SIGNALS stuck on "Loading…". Colon names are matched by
+       qualified tag name instead, and no lookup is ever allowed to abort the round. */
+    if (n.includes(":")) {
+      const found = node.getElementsByTagName(n);
+      el = found && found[0] ? found[0] : null;
+    } else {
+      try { el = node.querySelector(n); } catch { el = null; }
+    }
     const t = el && el.textContent ? el.textContent.trim() : "";
     if (t) return t;
   }
@@ -86,12 +96,20 @@ export function applyLiveNews(parts) {
   const out = [];
   for (const p of parts) {
     if (p && p.text) {
-      // Atom payloads (<entry>) come from the YouTube upload feeds.
-      const isVideo = /youtube\.com\/feeds/.test(p.url || "") || /<entry[\s>]/.test(p.text);
-      out.push(...parseFeed(p.text, { name: p.name || "?", kind: isVideo ? "video" : "rss", url: p.url || "" }));
+      try {
+        // Atom payloads (<entry>) come from the YouTube upload feeds.
+        const isVideo = /youtube\.com\/feeds/.test(p.url || "") || /<entry[\s>]/.test(p.text);
+        out.push(...parseFeed(p.text, { name: p.name || "?", kind: isVideo ? "video" : "rss", url: p.url || "" }));
+      } catch { /* one unreadable source must not take 38 good ones down */ }
     }
   }
-  if (!out.length) return;
+  if (!out.length) {
+    /* The feeds answered but carried nothing new: that is still "fetched".
+       Leaving fetchedOnce false made TOP SIGNALS show "Loading…" forever. */
+    fetchedOnce = true;
+    renderTopSignals();
+    return;
+  }
   cachedOnly = false;
   headlines = out.sort((a, b) => (b.time || 0) - (a.time || 0)).slice(0, 40);
   fetchedOnce = true;
@@ -134,7 +152,7 @@ export function renderTopSignals() {
   const el = $("topSignals");
   if (!el) return;
   if (!headlines.length) {
-    el.innerHTML = '<div class="panel-empty">' + (fetchedOnce ? "OFFLINE" : "Loading top signals…") + "</div>";
+    el.innerHTML = '<div class="panel-empty">' + (fetchedOnce ? "No signals in the latest round" : "Loading top signals…") + "</div>";
     return;
   }
   let html = "";
@@ -168,6 +186,14 @@ export function initNews() {
   }
   renderTopSignals();
   renderNews();
+}
+
+/** The live owner reports the news feed down and nothing was ever loaded: say so instead of leaving
+   TOP SIGNALS on "Loading…" forever. A restored (CACHED) list already counts as fetched. */
+export function noteNewsFeedDown() {
+  if (fetchedOnce) return;
+  const el = $("topSignals");
+  if (el) el.innerHTML = '<div class="panel-empty">News feed unreachable — retrying…</div>';
 }
 
 /** Exposed for the palette/country brief and for tests: true while the list is the restored one. */

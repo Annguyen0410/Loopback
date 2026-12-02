@@ -121,11 +121,13 @@ function collapsePip() {
   closeFloatingOverlays();
   document.body.classList.add("pip-collapsed");
   document.body.classList.remove("pip-max");
+  releasePipDom();
   if (window.api && window.api.pip) window.api.pip.collapse();
 }
 
 function expandPip() {
   document.body.classList.remove("pip-collapsed", "pip-max");
+  flushPipDom();
   if (window.api && window.api.pip) window.api.pip.expand();
   const inp = $("messageInput");
   if (inp) setTimeout(() => inp.focus(), 150);
@@ -137,6 +139,36 @@ function expandPip() {
  * mini-chat (and vice-versa via the collapse button). */
 const PIP_MODE = new URLSearchParams(location.search).get("pip") === "1";
 
+/* ---- Lazy chat DOM for the floating bubble ----
+ * The bubble window spends its life collapsed (`.app` is display:none), but it
+ * used to pay for the full chat DOM anyway — every bubble and every decoded
+ * image, rebuilt again on each cross-window broadcast — for content nobody
+ * could see. The message data itself stays in `state`; only the DOM is built
+ * on first expand and released again on collapse. */
+let pipDomStale = true;
+function pipCollapsed() {
+  return PIP_MODE && document.body.classList.contains("pip-collapsed");
+}
+function refreshChatDom(scroll) {
+  if (pipCollapsed()) { pipDomStale = true; return; }
+  pipDomStale = false;
+  /* The chat list lives in the sidebar, which is display:none in every pip
+     layout — building it in the bubble window is pure waste. */
+  if (!PIP_MODE) renderConvList();
+  render(scroll);
+}
+function releasePipDom() {
+  if (!PIP_MODE) return;
+  pipDomStale = true;
+  const msgs = document.getElementById("messages");
+  if (msgs) msgs.innerHTML = "";
+}
+function flushPipDom() {
+  if (!pipDomStale) return;
+  pipDomStale = false;
+  render(true);
+}
+
 function initPipMode() {
   if (!PIP_MODE) return;
   const api = window.api;
@@ -146,12 +178,16 @@ function initPipMode() {
 
   // Main can force expand/collapse (rail toggle) — keep body class in sync.
   const applyPipState = s => {
-    if (s === "expanded") document.body.classList.remove("pip-collapsed");
+    if (s === "expanded") {
+      document.body.classList.remove("pip-collapsed");
+      flushPipDom();
+    }
     else if (s === "collapsed") {
       // Collapsing from anywhere (rail toggle, launch, Esc) also puts the side
       // panels away — they are painted over the bubble, not inside .app.
       closeFloatingOverlays();
       document.body.classList.add("pip-collapsed");
+      releasePipDom();
     }
   };
   if (api && api.pip && api.pip.onState) api.pip.onState(applyPipState);
@@ -391,8 +427,7 @@ function initCrossWindowSync() {
     api.onStateChanged(data => {
       if (!data || !Array.isArray(data.chats)) return;
       Object.assign(state, data);
-      renderConvList();
-      render(true);
+      refreshChatDom(true);
     });
   }
   if (api.onSettingsChanged) {
@@ -459,7 +494,7 @@ onReady(async () => {
 
   /* Wire every feature */
   applyTheme();
-  initTheme(() => { render(false); });
+  initTheme(() => { refreshChatDom(false); });
   initEmoji();
   initSettingsPanel({ onClearAll: clearAllMessages });
   initPipSize();
@@ -483,11 +518,12 @@ onReady(async () => {
   initTips();
   initGlobalKeys();
 
-  /* First paint */
-  renderConvList();
-  render(true);
-  initCrossWindowSync();
+  /* First paint — initPipMode() first, because it arms the collapsed state the
+     bubble starts in; refreshChatDom() then builds the DOM immediately in the
+     chat window and defers it in the bubble until the first expand. */
   initPipMode();
+  refreshChatDom(true);
+  initCrossWindowSync();
 
   // Signals to smoke tests (and anything else) that every module is wired.
   document.body.classList.add("app-ready");

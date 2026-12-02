@@ -32,6 +32,10 @@ export function initMap(onCountryClick) {
     // Click near a country → open its risk modal
     map.on("click", e => {
       if (!onCountryClick) return;
+      // a click that lands on a feature (marker, polygon, popup, tooltip) belongs to that
+      // feature — only bare map clicks open the region info (same guard as location-brief)
+      const t = e.originalEvent && e.originalEvent.target;
+      if (t && t.closest && t.closest(".leaflet-marker-icon, path.leaflet-interactive, .leaflet-popup, .leaflet-tooltip, a, button")) return;
       onCountryClick(e.latlng.lat, e.latlng.lng);
     });
   } catch (e) { console.error("[Monitor] Map init error:", e); }
@@ -42,12 +46,18 @@ export function setBase(name) {
   if (currentBase) map.removeLayer(currentBase);
   if (currentRef) map.removeLayer(currentRef);
   const b = BASES[name];
-  const opts = { attribution: b.att, maxZoom: 19, crossOrigin: true };
-  currentBase = L.tileLayer(b.url, opts);
+  /* Tile discipline: the default grid keeps up to 250 tiles alive and refills a
+     ring of them around the viewport on every pan. One world map on a laptop
+     does not need that: a small cache, refilled only when the pan ends, keeps
+     RAM and GPU texture churn flat. */
+  const tileOpts = { maxZoom: 19, crossOrigin: true, keepBuffer: 1, updateWhenIdle: true, maxCache: 64 };
+  const opts = { ...tileOpts, attribution: b.att };
+  currentBase = L.tileLayer(b.url, { ...opts, zIndex: 1 });
   currentBase.addTo(map);
-  // Label overlay sits above the imagery but below every data layer.
+  // Label overlay sits above the imagery and above the city-lights tiles (zIndex 2),
+  // so country borders / region names never disappear under the NASA night tiles.
   if (b.ref) {
-    currentRef = L.tileLayer(b.ref, { maxZoom: 19, opacity: 0.9 });
+    currentRef = L.tileLayer(b.ref, { ...tileOpts, opacity: 0.9, zIndex: 3 });
     currentRef.addTo(map);
   }
 }

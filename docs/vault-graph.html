@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loopback — Vault Graph</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans, system-ui, sans-serif);
+    color: var(--foreground);
+    background: transparent;
+  }
+  .wrap { padding: 0 4px 24px; }
+  h1 { font-size: 20px; margin: 8px 0 2px; }
+  .sub { color: var(--muted-foreground); font-size: 12.5px; margin: 0 0 12px; line-height: 1.5; }
+  .sub code { font-family: var(--font-mono, monospace); font-size: 11.5px; background: var(--code-background); padding: 1px 4px; border-radius: 4px; }
+
+  .stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+  .stat {
+    background: var(--card); color: var(--card-foreground);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 8px 12px; min-width: 96px;
+  }
+  .stat b { display: block; font-size: 17px; line-height: 1.2; }
+  .stat span { font-size: 10.5px; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: .05em; }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    margin: 0 0 10px;
+  }
+  .toolbar input {
+    font: inherit; font-size: 12.5px;
+    background: var(--input); color: var(--foreground);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 6px 10px; width: 210px;
+  }
+  .toolbar input:focus-visible, .chip:focus-visible, .node:focus-visible {
+    outline: 2px solid var(--ring); outline-offset: 1px;
+  }
+  .chip {
+    font: inherit; font-size: 11.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--secondary); color: var(--secondary-foreground);
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 10px;
+  }
+  .chip[aria-pressed="false"] { opacity: .42; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); }
+  .toolbar .spacer { flex: 1; }
+  .hint { font-size: 11px; color: var(--muted-foreground); }
+
+  .row { display: flex; gap: 12px; align-items: stretch; }
+  .graph-box {
+    position: relative; flex: 1; min-width: 0; height: 660px;
+    background: var(--card); color: var(--card-foreground);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    overflow: hidden;
+  }
+  svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  svg.panning { cursor: grabbing; }
+
+  .edge { stroke: var(--ec, var(--muted-foreground)); stroke-opacity: .16; stroke-width: 1; }
+  .edge.test { stroke: var(--success, #3faa6c); stroke-opacity: .16; stroke-dasharray: 3 3; }
+  .node { cursor: pointer; }
+  .node circle {
+    stroke-width: 1.4;
+    fill-opacity: .82;
+  }
+  .node.untested circle { fill-opacity: .18; stroke-dasharray: 2.6 2.2; }
+  .node text {
+    font-family: var(--font-mono, monospace);
+    font-size: 8.6px; fill: var(--foreground); fill-opacity: .62;
+    paint-order: stroke; stroke: var(--card); stroke-width: 2.6px; stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .node.hot text { fill-opacity: .95; font-weight: 600; }
+  svg.hl .edge { stroke-opacity: .04; }
+  svg.hl .edge.lit { stroke-opacity: .5; stroke-width: 1.6; }
+  svg.hl .edge.test.lit { stroke-opacity: .55; }
+  svg.hl .node { opacity: .16; }
+  svg.hl .node.lit { opacity: 1; }
+  svg.hl .node.lit text { fill-opacity: 1; }
+  .node.sel circle { stroke-width: 2.6; stroke: var(--ring); }
+  .node.dimmed { display: none; }
+  .edge.dimmed { display: none; }
+
+  .side {
+    width: 320px; flex: none;
+    background: var(--card); color: var(--card-foreground);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 16px; overflow-y: auto; height: 660px;
+    font-size: 12px; line-height: 1.55;
+  }
+  .side h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted-foreground); margin: 14px 0 6px; }
+  .side h2:first-child { margin-top: 0; }
+  .path { font-family: var(--font-mono, monospace); font-size: 11px; word-break: break-all; background: var(--code-background); color: var(--code-foreground); padding: 5px 7px; border-radius: 6px; }
+  .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  .kv span:first-child { color: var(--muted-foreground); }
+  .tag { display: inline-block; font-size: 10.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); }
+  .nbr { font-family: var(--font-mono, monospace); font-size: 10.5px; padding: 1.5px 0; word-break: break-all; cursor: pointer; }
+  .nbr:hover { color: var(--accent-foreground); text-decoration: underline; }
+  .empty { color: var(--muted-foreground); font-style: italic; }
+
+  .legend { display: flex; flex-direction: column; gap: 4px; }
+  .lg { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+  .lg .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+  .lg .n { margin-left: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+
+  table.summary { border-collapse: collapse; width: 100%; font-size: 11.5px; margin-top: 4px; }
+  table.summary th, table.summary td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--border); }
+  table.summary th { color: var(--muted-foreground); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+  .section-title { font-size: 14px; margin: 22px 0 8px; }
+  .footnote { color: var(--muted-foreground); font-size: 11px; line-height: 1.6; margin-top: 10px; }
+
+  @media (max-width: 860px) {
+    .row { flex-direction: column; }
+    .side { width: 100%; height: auto; max-height: 380px; order: 2; }
+    .graph-box { flex: none; width: 100%; height: 560px; order: 1; }
+    .toolbar input { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Loopback — Vault Graph cấu trúc code</h1>
+  <p class="sub">
+    Đồ thị dependency thật được trích xuất trực tiếp từ source: import/require trong
+    <code>src/</code>, <code>main.js</code> và các test. Node = một file module,
+    cạnh = một lần import. Kích thước node ∝ số dòng code; viền nét đứt = module
+    chưa có unit test trực tiếp.
+  </p>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="Tìm module… (Enter để chọn)" aria-label="Tìm module trong đồ thị">
+    <span id="chips" style="display:contents"></span>
+    <span class="spacer"></span>
+    <span class="hint">Kéo nền để di chuyển · cuộn chuột để zoom · kéo node để tách · click node để ghim</span>
+  </div>
+
+  <div class="row">
+    <div class="graph-box">
+      <svg id="svg" role="img" aria-label="Đồ thị dependency các module của ứng dụng Loopback. Bảng thống kê dạng chữ nằm bên dưới đồ thị."></svg>
+    </div>
+    <aside class="side" id="side" aria-live="polite"></aside>
+  </div>
+
+  <h2 class="section-title">Nhóm module theo tầng</h2>
+  <table class="summary" id="clusterTable"></table>
+
+  <h2 class="section-title">Hub dependency (fan-in / fan-out cao nhất)</h2>
+  <table class="summary" id="hubTable"></table>
+
+  <p class="footnote">
+    Nguồn dữ liệu: quét regex <code>import … from</code> / <code>require(…)</code> trên toàn bộ
+    <code>src/**/*.{js,mjs,ts,tsx}</code>, <code>main.js</code> và các file test. Cạnh “test” là
+    test require trực tiếp vào module nguồn; các suite E2E chạy Electron ở root
+    (<code>audittest.js</code>, <code>uitest.js</code>…) kiểm chứng hành vi qua UI nên không xuất hiện
+    dưới dạng cạnh import. Bundle <code>automation-main/</code>, <code>automation-ui/</code> là build
+    output nên không có trong đồ thị.
+  </p>
+</div>
+
+<script>
+const DATA = {"nodes": [{"id": "audittest.js", "label": "audittest.js", "cluster": "tests", "loc": 494, "deg": 0, "testedBy": 0}, {"id": "camtest.js", "label": "camtest.js", "cluster": "tests", "loc": 567, "deg": 0, "testedBy": 0}, {"id": "captest.js", "label": "captest.js", "cluster": "tests", "loc": 213, "deg": 0, "testedBy": 0}, {"id": "combotest.js", "label": "combotest.js", "cluster": "tests", "loc": 652, "deg": 0, "testedBy": 0}, {"id": "gallerytest.js", "label": "gallerytest.js", "cluster": "tests", "loc": 160, "deg": 0, "testedBy": 0}, {"id": "hudtest.js", "label": "hudtest.js", "cluster": "tests", "loc": 194, "deg": 0, "testedBy": 0}, {"id": "main.js", "label": "main.js", "cluster": "root", "loc": 2882, "deg": 12, "testedBy": 14}, {"id": "menutest.js", "label": "menutest.js", "cluster": "tests", "loc": 540, "deg": 0, "testedBy": 0}, {"id": "monitortest.js", "label": "monitortest.js", "cluster": "tests", "loc": 471, "deg": 0, "testedBy": 0}, {"id": "piptest.js", "label": "piptest.js", "cluster": "tests", "loc": 587, "deg": 0, "testedBy": 0}, {"id": "rectest.js", "label": "rectest.js", "cluster": "tests", "loc": 273, "deg": 0, "testedBy": 0}, {"id": "reviewtest.js", "label": "reviewtest.js", "cluster": "tests", "loc": 337, "deg": 0, "testedBy": 0}, {"id": "searchtest.js", "label": "searchtest.js", "cluster": "tests", "loc": 192, "deg": 0, "testedBy": 0}, {"id": "src/automation/main/adapters/host.ts", "label": "auto/main/adapters/host.ts", "cluster": "auto-main", "loc": 123, "deg": 7, "testedBy": 0}, {"id": "src/automation/main/bootstrap.ts", "label": "auto/main/bootstrap.ts", "cluster": "auto-main", "loc": 142, "deg": 14, "testedBy": 0}, {"id": "src/automation/main/db.ts", "label": "auto/main/db.ts", "cluster": "auto-main", "loc": 88, "deg": 1, "testedBy": 0}, {"id": "src/automation/main/ipc.ts", "label": "auto/main/ipc.ts", "cluster": "auto-main", "loc": 322, "deg": 31, "testedBy": 0}, {"id": "src/automation/main/paths.ts", "label": "auto/main/paths.ts", "cluster": "auto-main", "loc": 82, "deg": 9, "testedBy": 0}, {"id": "src/automation/main/services/alert-service.ts", "label": "auto/main/services/alert-service.ts", "cluster": "auto-main", "loc": 57, "deg": 6, "testedBy": 0}, {"id": "src/automation/main/services/alerts-types.ts", "label": "auto/main/services/alerts-types.ts", "cluster": "auto-main", "loc": 6, "deg": 2, "testedBy": 0}, {"id": "src/automation/main/services/app-config.ts", "label": "auto/main/services/app-config.ts", "cluster": "auto-main", "loc": 107, "deg": 17, "testedBy": 0}, {"id": "src/automation/main/services/auto-clicker.ts", "label": "auto/main/services/auto-clicker.ts", "cluster": "auto-main", "loc": 659, "deg": 8, "testedBy": 0}, {"id": "src/automation/main/services/browser-automation.ts", "label": "auto/main/services/browser-automation.ts", "cluster": "auto-main", "loc": 136, "deg": 4, "testedBy": 0}, {"id": "src/automation/main/services/browser-checkin.ts", "label": "auto/main/services/browser-checkin.ts", "cluster": "auto-main", "loc": 357, "deg": 8, "testedBy": 0}, {"id": "src/automation/main/services/clipboard-guard.ts", "label": "auto/main/services/clipboard-guard.ts", "cluster": "auto-main", "loc": 65, "deg": 3, "testedBy": 0}, {"id": "src/automation/main/services/credential-vault.ts", "label": "auto/main/services/credential-vault.ts", "cluster": "auto-main", "loc": 337, "deg": 9, "testedBy": 0}, {"id": "src/automation/main/services/database.ts", "label": "auto/main/services/database.ts", "cluster": "auto-main", "loc": 82, "deg": 9, "testedBy": 0}, {"id": "src/automation/main/services/draft.ts", "label": "auto/main/services/draft.ts", "cluster": "auto-main", "loc": 244, "deg": 6, "testedBy": 0}, {"id": "src/automation/main/services/ghost-cursor.ts", "label": "auto/main/services/ghost-cursor.ts", "cluster": "auto-main", "loc": 75, "deg": 2, "testedBy": 0}, {"id": "src/automation/main/services/jsonc.ts", "label": "auto/main/services/jsonc.ts", "cluster": "auto-main", "loc": 42, "deg": 2, "testedBy": 0}, {"id": "src/automation/main/services/key-presser.ts", "label": "auto/main/services/key-presser.ts", "cluster": "auto-main", "loc": 135, "deg": 5, "testedBy": 0}, {"id": "src/automation/main/services/leetcode-tracker.ts", "label": "auto/main/services/leetcode-tracker.ts", "cluster": "auto-main", "loc": 133, "deg": 7, "testedBy": 0}, {"id": "src/automation/main/services/logs.ts", "label": "auto/main/services/logs.ts", "cluster": "auto-main", "loc": 70, "deg": 3, "testedBy": 0}, {"id": "src/automation/main/services/notification-service.ts", "label": "auto/main/services/notification-service.ts", "cluster": "auto-main", "loc": 135, "deg": 12, "testedBy": 0}, {"id": "src/automation/main/services/opencode-config.ts", "label": "auto/main/services/opencode-config.ts", "cluster": "auto-main", "loc": 95, "deg": 4, "testedBy": 0}, {"id": "src/automation/main/services/opencode-test.ts", "label": "auto/main/services/opencode-test.ts", "cluster": "auto-main", "loc": 46, "deg": 3, "testedBy": 0}, {"id": "src/automation/main/services/opencode-writer.ts", "label": "auto/main/services/opencode-writer.ts", "cluster": "auto-main", "loc": 102, "deg": 5, "testedBy": 0}, {"id": "src/automation/main/services/preset-service.ts", "label": "auto/main/services/preset-service.ts", "cluster": "auto-main", "loc": 65, "deg": 3, "testedBy": 0}, {"id": "src/automation/main/services/prompt-forge.ts", "label": "auto/main/services/prompt-forge.ts", "cluster": "auto-main", "loc": 746, "deg": 5, "testedBy": 0}, {"id": "src/automation/main/services/remote-control.ts", "label": "auto/main/services/remote-control.ts", "cluster": "auto-main", "loc": 338, "deg": 13, "testedBy": 0}, {"id": "src/automation/main/services/remote-web.ts", "label": "auto/main/services/remote-web.ts", "cluster": "auto-main", "loc": 263, "deg": 1, "testedBy": 0}, {"id": "src/automation/main/services/routine-state.ts", "label": "auto/main/services/routine-state.ts", "cluster": "auto-main", "loc": 135, "deg": 6, "testedBy": 0}, {"id": "src/automation/main/services/routine.ts", "label": "auto/main/services/routine.ts", "cluster": "auto-main", "loc": 341, "deg": 13, "testedBy": 0}, {"id": "src/automation/main/services/scheduler.ts", "label": "auto/main/services/scheduler.ts", "cluster": "auto-main", "loc": 481, "deg": 10, "testedBy": 0}, {"id": "src/automation/main/services/social-posters.ts", "label": "auto/main/services/social-posters.ts", "cluster": "auto-main", "loc": 158, "deg": 6, "testedBy": 0}, {"id": "src/automation/main/services/tab-clicker.ts", "label": "auto/main/services/tab-clicker.ts", "cluster": "auto-main", "loc": 479, "deg": 4, "testedBy": 0}, {"id": "src/automation/main/services/windows.ts", "label": "auto/main/services/windows.ts", "cluster": "auto-main", "loc": 17, "deg": 8, "testedBy": 0}, {"id": "src/automation/main/utils/encryption.ts", "label": "auto/main/utils/encryption.ts", "cluster": "auto-main", "loc": 76, "deg": 5, "testedBy": 0}, {"id": "src/automation/main/utils/logger.ts", "label": "auto/main/utils/logger.ts", "cluster": "auto-main", "loc": 42, "deg": 28, "testedBy": 0}, {"id": "src/automation/preload/index.ts", "label": "auto/preload/index.ts", "cluster": "auto-preload", "loc": 316, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/App.tsx", "label": "auto/renderer/src/App.tsx", "cluster": "auto-ui", "loc": 149, "deg": 14, "testedBy": 0}, {"id": "src/automation/renderer/src/components/CommandPalette.tsx", "label": "auto/renderer/src/components/CommandPalette.tsx", "cluster": "auto-ui", "loc": 386, "deg": 4, "testedBy": 0}, {"id": "src/automation/renderer/src/components/DailyStrip.tsx", "label": "auto/renderer/src/components/DailyStrip.tsx", "cluster": "auto-ui", "loc": 58, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/components/ErrorBoundary.tsx", "label": "auto/renderer/src/components/ErrorBoundary.tsx", "cluster": "auto-ui", "loc": 48, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/components/LeetCodeCard.tsx", "label": "auto/renderer/src/components/LeetCodeCard.tsx", "cluster": "auto-ui", "loc": 53, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/components/LogsPanel.tsx", "label": "auto/renderer/src/components/LogsPanel.tsx", "cluster": "auto-ui", "loc": 104, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/components/PromptForgeMarkdown.tsx", "label": "auto/renderer/src/components/PromptForgeMarkdown.tsx", "cluster": "auto-ui", "loc": 25, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/components/PromptForgeModals.tsx", "label": "auto/renderer/src/components/PromptForgeModals.tsx", "cluster": "auto-ui", "loc": 545, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/components/RoutineSettings.tsx", "label": "auto/renderer/src/components/RoutineSettings.tsx", "cluster": "auto-ui", "loc": 360, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/components/TaskList.tsx", "label": "auto/renderer/src/components/TaskList.tsx", "cluster": "auto-ui", "loc": 88, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/components/ToastHost.tsx", "label": "auto/renderer/src/components/ToastHost.tsx", "cluster": "auto-ui", "loc": 76, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/global.d.ts", "label": "auto/renderer/src/global.d.ts", "cluster": "auto-ui", "loc": 12, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/hooks/useApiKeys.ts", "label": "auto/renderer/src/hooks/useApiKeys.ts", "cluster": "auto-ui", "loc": 30, "deg": 4, "testedBy": 0}, {"id": "src/automation/renderer/src/i18n.ts", "label": "auto/renderer/src/i18n.ts", "cluster": "auto-ui", "loc": 47, "deg": 4, "testedBy": 0}, {"id": "src/automation/renderer/src/lib/compose.ts", "label": "auto/renderer/src/lib/compose.ts", "cluster": "auto-ui", "loc": 36, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/lib/tasks.ts", "label": "auto/renderer/src/lib/tasks.ts", "cluster": "auto-ui", "loc": 36, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/lib/theme.ts", "label": "auto/renderer/src/lib/theme.ts", "cluster": "auto-ui", "loc": 91, "deg": 4, "testedBy": 0}, {"id": "src/automation/renderer/src/lib/toast.ts", "label": "auto/renderer/src/lib/toast.ts", "cluster": "auto-ui", "loc": 51, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/locales/en.json", "label": "auto/renderer/src/locales/en.json", "cluster": "auto-ui", "loc": 651, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/locales/vi.json", "label": "auto/renderer/src/locales/vi.json", "cluster": "auto-ui", "loc": 651, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/main.tsx", "label": "auto/renderer/src/main.tsx", "cluster": "auto-ui", "loc": 39, "deg": 3, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/AutoClick.tsx", "label": "auto/renderer/src/pages/AutoClick.tsx", "cluster": "auto-ui", "loc": 855, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Automation.tsx", "label": "auto/renderer/src/pages/Automation.tsx", "cluster": "auto-ui", "loc": 292, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/CredentialVault.tsx", "label": "auto/renderer/src/pages/CredentialVault.tsx", "cluster": "auto-ui", "loc": 533, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Daily.tsx", "label": "auto/renderer/src/pages/Daily.tsx", "cluster": "auto-ui", "loc": 396, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Dashboard.tsx", "label": "auto/renderer/src/pages/Dashboard.tsx", "cluster": "auto-ui", "loc": 138, "deg": 4, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Notifications.tsx", "label": "auto/renderer/src/pages/Notifications.tsx", "cluster": "auto-ui", "loc": 153, "deg": 1, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/OpencodeProviders.tsx", "label": "auto/renderer/src/pages/OpencodeProviders.tsx", "cluster": "auto-ui", "loc": 324, "deg": 2, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/PromptForge.tsx", "label": "auto/renderer/src/pages/PromptForge.tsx", "cluster": "auto-ui", "loc": 740, "deg": 3, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Providers.tsx", "label": "auto/renderer/src/pages/Providers.tsx", "cluster": "auto-ui", "loc": 33, "deg": 3, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Settings.tsx", "label": "auto/renderer/src/pages/Settings.tsx", "cluster": "auto-ui", "loc": 574, "deg": 6, "testedBy": 0}, {"id": "src/automation/renderer/src/pages/Social.tsx", "label": "auto/renderer/src/pages/Social.tsx", "cluster": "auto-ui", "loc": 196, "deg": 3, "testedBy": 0}, {"id": "src/automation/shared/constants.ts", "label": "auto/shared/constants.ts", "cluster": "auto-shared", "loc": 54, "deg": 1, "testedBy": 0}, {"id": "src/automation/shared/ipc-channels.ts", "label": "auto/shared/ipc-channels.ts", "cluster": "auto-shared", "loc": 123, "deg": 1, "testedBy": 0}, {"id": "src/automation/shared/types.ts", "label": "auto/shared/types.ts", "cluster": "auto-shared", "loc": 784, "deg": 3, "testedBy": 0}, {"id": "src/main/atomic-write.js", "label": "src/main/atomic-write.js", "cluster": "main", "loc": 120, "deg": 3, "testedBy": 1}, {"id": "src/main/automation-host.js", "label": "src/main/automation-host.js", "cluster": "main", "loc": 221, "deg": 3, "testedBy": 1}, {"id": "src/main/automation-migrate.js", "label": "src/main/automation-migrate.js", "cluster": "main", "loc": 210, "deg": 1, "testedBy": 0}, {"id": "src/main/automation-window.js", "label": "src/main/automation-window.js", "cluster": "main", "loc": 281, "deg": 2, "testedBy": 0}, {"id": "src/main/ipc-policy.js", "label": "src/main/ipc-policy.js", "cluster": "main", "loc": 277, "deg": 1, "testedBy": 3}, {"id": "src/main/monitor-proxy.js", "label": "src/main/monitor-proxy.js", "cluster": "main", "loc": 262, "deg": 1, "testedBy": 1}, {"id": "src/main/monitor-scheduler.js", "label": "src/main/monitor-scheduler.js", "cluster": "main", "loc": 187, "deg": 1, "testedBy": 2}, {"id": "src/main/pip-geometry.js", "label": "src/main/pip-geometry.js", "cluster": "main", "loc": 244, "deg": 1, "testedBy": 2}, {"id": "src/main/portable-janitor.js", "label": "src/main/portable-janitor.js", "cluster": "main", "loc": 161, "deg": 1, "testedBy": 1}, {"id": "src/main/security.js", "label": "src/main/security.js", "cluster": "main", "loc": 51, "deg": 2, "testedBy": 2}, {"id": "src/main/store-migrations.js", "label": "src/main/store-migrations.js", "cluster": "main", "loc": 100, "deg": 3, "testedBy": 1}, {"id": "src/main/store.js", "label": "src/main/store.js", "cluster": "main", "loc": 228, "deg": 3, "testedBy": 1}, {"id": "src/monitor/air-quality.js", "label": "src/monitor/air-quality.js", "cluster": "monitor", "loc": 65, "deg": 4, "testedBy": 0}, {"id": "src/monitor/alerts.js", "label": "src/monitor/alerts.js", "cluster": "monitor", "loc": 83, "deg": 3, "testedBy": 1}, {"id": "src/monitor/base-layers.js", "label": "src/monitor/base-layers.js", "cluster": "monitor", "loc": 22, "deg": 2, "testedBy": 0}, {"id": "src/monitor/bridge.js", "label": "src/monitor/bridge.js", "cluster": "monitor", "loc": 15, "deg": 5, "testedBy": 0}, {"id": "src/monitor/chokepoints.js", "label": "src/monitor/chokepoints.js", "cluster": "monitor", "loc": 36, "deg": 4, "testedBy": 0}, {"id": "src/monitor/country-codes.mjs", "label": "src/monitor/country-codes.mjs", "cluster": "monitor", "loc": 95, "deg": 1, "testedBy": 0}, {"id": "src/monitor/country-risk.js", "label": "src/monitor/country-risk.js", "cluster": "monitor", "loc": 395, "deg": 11, "testedBy": 1}, {"id": "src/monitor/cyber-model.mjs", "label": "src/monitor/cyber-model.mjs", "cluster": "monitor", "loc": 52, "deg": 1, "testedBy": 1}, {"id": "src/monitor/cyber.js", "label": "src/monitor/cyber.js", "cluster": "monitor", "loc": 131, "deg": 5, "testedBy": 0}, {"id": "src/monitor/daynight.js", "label": "src/monitor/daynight.js", "cluster": "monitor", "loc": 96, "deg": 3, "testedBy": 0}, {"id": "src/monitor/devices.js", "label": "src/monitor/devices.js", "cluster": "monitor", "loc": 54, "deg": 3, "testedBy": 0}, {"id": "src/monitor/disasters.js", "label": "src/monitor/disasters.js", "cluster": "monitor", "loc": 115, "deg": 6, "testedBy": 1}, {"id": "src/monitor/earthcam.js", "label": "src/monitor/earthcam.js", "cluster": "monitor", "loc": 107, "deg": 2, "testedBy": 0}, {"id": "src/monitor/event-model.mjs", "label": "src/monitor/event-model.mjs", "cluster": "monitor", "loc": 327, "deg": 11, "testedBy": 2}, {"id": "src/monitor/event-store.js", "label": "src/monitor/event-store.js", "cluster": "monitor", "loc": 105, "deg": 12, "testedBy": 5}, {"id": "src/monitor/event-view.js", "label": "src/monitor/event-view.js", "cluster": "monitor", "loc": 339, "deg": 11, "testedBy": 2}, {"id": "src/monitor/events.js", "label": "src/monitor/events.js", "cluster": "monitor", "loc": 101, "deg": 8, "testedBy": 0}, {"id": "src/monitor/feed-health.mjs", "label": "src/monitor/feed-health.mjs", "cluster": "monitor", "loc": 107, "deg": 1, "testedBy": 1}, {"id": "src/monitor/finance.js", "label": "src/monitor/finance.js", "cluster": "monitor", "loc": 443, "deg": 5, "testedBy": 2}, {"id": "src/monitor/geopolitics.js", "label": "src/monitor/geopolitics.js", "cluster": "monitor", "loc": 189, "deg": 7, "testedBy": 2}, {"id": "src/monitor/headline-cache.mjs", "label": "src/monitor/headline-cache.mjs", "cluster": "monitor", "loc": 83, "deg": 2, "testedBy": 1}, {"id": "src/monitor/heat-model.mjs", "label": "src/monitor/heat-model.mjs", "cluster": "monitor", "loc": 61, "deg": 1, "testedBy": 1}, {"id": "src/monitor/infrastructure.js", "label": "src/monitor/infrastructure.js", "cluster": "monitor", "loc": 176, "deg": 5, "testedBy": 0}, {"id": "src/monitor/launches.js", "label": "src/monitor/launches.js", "cluster": "monitor", "loc": 99, "deg": 3, "testedBy": 0}, {"id": "src/monitor/layer-toggles.js", "label": "src/monitor/layer-toggles.js", "cluster": "monitor", "loc": 154, "deg": 8, "testedBy": 1}, {"id": "src/monitor/main.js", "label": "src/monitor/main.js", "cluster": "monitor", "loc": 168, "deg": 36, "testedBy": 0}, {"id": "src/monitor/map-engine.js", "label": "src/monitor/map-engine.js", "cluster": "monitor", "loc": 81, "deg": 10, "testedBy": 0}, {"id": "src/monitor/map-layers.js", "label": "src/monitor/map-layers.js", "cluster": "monitor", "loc": 392, "deg": 19, "testedBy": 1}, {"id": "src/monitor/markets.js", "label": "src/monitor/markets.js", "cluster": "monitor", "loc": 47, "deg": 2, "testedBy": 0}, {"id": "src/monitor/net-io.js", "label": "src/monitor/net-io.js", "cluster": "monitor", "loc": 82, "deg": 3, "testedBy": 0}, {"id": "src/monitor/net.js", "label": "src/monitor/net.js", "cluster": "monitor", "loc": 214, "deg": 21, "testedBy": 2}, {"id": "src/monitor/news-sources.json", "label": "src/monitor/news-sources.json", "cluster": "monitor", "loc": 42, "deg": 1, "testedBy": 0}, {"id": "src/monitor/news.js", "label": "src/monitor/news.js", "cluster": "monitor", "loc": 174, "deg": 6, "testedBy": 0}, {"id": "src/monitor/palette.js", "label": "src/monitor/palette.js", "cluster": "monitor", "loc": 197, "deg": 10, "testedBy": 0}, {"id": "src/monitor/pins.js", "label": "src/monitor/pins.js", "cluster": "monitor", "loc": 106, "deg": 2, "testedBy": 1}, {"id": "src/monitor/quakes.js", "label": "src/monitor/quakes.js", "cluster": "monitor", "loc": 184, "deg": 6, "testedBy": 0}, {"id": "src/monitor/realtime.js", "label": "src/monitor/realtime.js", "cluster": "monitor", "loc": 58, "deg": 3, "testedBy": 0}, {"id": "src/monitor/route-explorer.js", "label": "src/monitor/route-explorer.js", "cluster": "monitor", "loc": 198, "deg": 4, "testedBy": 0}, {"id": "src/monitor/scenarios.js", "label": "src/monitor/scenarios.js", "cluster": "monitor", "loc": 76, "deg": 3, "testedBy": 0}, {"id": "src/monitor/sidebar-tabs.js", "label": "src/monitor/sidebar-tabs.js", "cluster": "monitor", "loc": 58, "deg": 11, "testedBy": 0}, {"id": "src/monitor/sites.js", "label": "src/monitor/sites.js", "cluster": "monitor", "loc": 87, "deg": 4, "testedBy": 0}, {"id": "src/monitor/sitrep-model.mjs", "label": "src/monitor/sitrep-model.mjs", "cluster": "monitor", "loc": 123, "deg": 2, "testedBy": 1}, {"id": "src/monitor/sitrep.js", "label": "src/monitor/sitrep.js", "cluster": "monitor", "loc": 103, "deg": 7, "testedBy": 0}, {"id": "src/monitor/space-weather.js", "label": "src/monitor/space-weather.js", "cluster": "monitor", "loc": 69, "deg": 3, "testedBy": 0}, {"id": "src/monitor/sys-status.js", "label": "src/monitor/sys-status.js", "cluster": "monitor", "loc": 74, "deg": 4, "testedBy": 0}, {"id": "src/monitor/threat-level.js", "label": "src/monitor/threat-level.js", "cluster": "monitor", "loc": 45, "deg": 5, "testedBy": 0}, {"id": "src/monitor/timeline.js", "label": "src/monitor/timeline.js", "cluster": "monitor", "loc": 69, "deg": 2, "testedBy": 0}, {"id": "src/monitor/trend-model.mjs", "label": "src/monitor/trend-model.mjs", "cluster": "monitor", "loc": 132, "deg": 1, "testedBy": 1}, {"id": "src/monitor/trending.js", "label": "src/monitor/trending.js", "cluster": "monitor", "loc": 35, "deg": 4, "testedBy": 1}, {"id": "src/monitor/utils.js", "label": "src/monitor/utils.js", "cluster": "monitor", "loc": 45, "deg": 36, "testedBy": 0}, {"id": "src/monitor/watch-model.mjs", "label": "src/monitor/watch-model.mjs", "cluster": "monitor", "loc": 102, "deg": 2, "testedBy": 1}, {"id": "src/monitor/watchlist.js", "label": "src/monitor/watchlist.js", "cluster": "monitor", "loc": 368, "deg": 9, "testedBy": 1}, {"id": "src/monitor/weather.js", "label": "src/monitor/weather.js", "cluster": "monitor", "loc": 82, "deg": 5, "testedBy": 0}, {"id": "src/monitor/widgets-ui.js", "label": "src/monitor/widgets-ui.js", "cluster": "monitor", "loc": 98, "deg": 3, "testedBy": 0}, {"id": "src/monitor/widgets.js", "label": "src/monitor/widgets.js", "cluster": "monitor", "loc": 101, "deg": 3, "testedBy": 0}, {"id": "src/monitor/worldbank.js", "label": "src/monitor/worldbank.js", "cluster": "monitor", "loc": 35, "deg": 3, "testedBy": 0}, {"id": "src/renderer/camera.js", "label": "src/renderer/camera.js", "cluster": "chat", "loc": 236, "deg": 1, "testedBy": 3}, {"id": "src/renderer/canvas.js", "label": "src/renderer/canvas.js", "cluster": "chat", "loc": 119, "deg": 6, "testedBy": 0}, {"id": "src/renderer/capture.js", "label": "src/renderer/capture.js", "cluster": "chat", "loc": 912, "deg": 7, "testedBy": 0}, {"id": "src/renderer/composer.js", "label": "src/renderer/composer.js", "cluster": "chat", "loc": 115, "deg": 5, "testedBy": 0}, {"id": "src/renderer/dialog.js", "label": "src/renderer/dialog.js", "cluster": "chat", "loc": 87, "deg": 3, "testedBy": 0}, {"id": "src/renderer/dom.js", "label": "src/renderer/dom.js", "cluster": "chat", "loc": 53, "deg": 16, "testedBy": 0}, {"id": "src/renderer/dragdrop.js", "label": "src/renderer/dragdrop.js", "cluster": "chat", "loc": 33, "deg": 4, "testedBy": 0}, {"id": "src/renderer/emoji.js", "label": "src/renderer/emoji.js", "cluster": "chat", "loc": 41, "deg": 3, "testedBy": 0}, {"id": "src/renderer/gallery.js", "label": "src/renderer/gallery.js", "cluster": "chat", "loc": 249, "deg": 5, "testedBy": 0}, {"id": "src/renderer/interactions.js", "label": "src/renderer/interactions.js", "cluster": "chat", "loc": 366, "deg": 7, "testedBy": 0}, {"id": "src/renderer/main.js", "label": "src/renderer/main.js", "cluster": "chat", "loc": 524, "deg": 19, "testedBy": 0}, {"id": "src/renderer/markdown.js", "label": "src/renderer/markdown.js", "cluster": "chat", "loc": 163, "deg": 1, "testedBy": 0}, {"id": "src/renderer/messages.js", "label": "src/renderer/messages.js", "cluster": "chat", "loc": 388, "deg": 13, "testedBy": 0}, {"id": "src/renderer/panelsize.js", "label": "src/renderer/panelsize.js", "cluster": "chat", "loc": 105, "deg": 4, "testedBy": 0}, {"id": "src/renderer/pip.js", "label": "src/renderer/pip.js", "cluster": "chat", "loc": 27, "deg": 2, "testedBy": 0}, {"id": "src/renderer/recprefs.js", "label": "src/renderer/recprefs.js", "cluster": "chat", "loc": 192, "deg": 7, "testedBy": 0}, {"id": "src/renderer/search.js", "label": "src/renderer/search.js", "cluster": "chat", "loc": 281, "deg": 7, "testedBy": 0}, {"id": "src/renderer/settings.js", "label": "src/renderer/settings.js", "cluster": "chat", "loc": 196, "deg": 9, "testedBy": 0}, {"id": "src/renderer/sidebar.js", "label": "src/renderer/sidebar.js", "cluster": "chat", "loc": 238, "deg": 8, "testedBy": 0}, {"id": "src/renderer/state.js", "label": "src/renderer/state.js", "cluster": "chat", "loc": 50, "deg": 10, "testedBy": 0}, {"id": "src/renderer/tip.js", "label": "src/renderer/tip.js", "cluster": "chat", "loc": 123, "deg": 1, "testedBy": 0}, {"id": "src/renderer/toast.js", "label": "src/renderer/toast.js", "cluster": "chat", "loc": 21, "deg": 13, "testedBy": 0}, {"id": "src/renderer/utils.js", "label": "src/renderer/utils.js", "cluster": "chat", "loc": 30, "deg": 6, "testedBy": 0}, {"id": "src/renderer/voice.js", "label": "src/renderer/voice.js", "cluster": "chat", "loc": 104, "deg": 4, "testedBy": 0}, {"id": "src/shared/text.mjs", "label": "src/shared/text.mjs", "cluster": "shared", "loc": 79, "deg": 1, "testedBy": 1}, {"id": "tests/atomic-write.test.js", "label": "tests/atomic-write.test.js", "cluster": "tests", "loc": 67, "deg": 0, "testedBy": 0}, {"id": "tests/automation-app-smoke.cjs", "label": "tests/automation-app-smoke.cjs", "cluster": "tests", "loc": 192, "deg": 0, "testedBy": 0}, {"id": "tests/automation-policy.test.js", "label": "tests/automation-policy.test.js", "cluster": "tests", "loc": 67, "deg": 0, "testedBy": 0}, {"id": "tests/cyber-model.test.mjs", "label": "tests/cyber-model.test.mjs", "cluster": "tests", "loc": 30, "deg": 0, "testedBy": 0}, {"id": "tests/event-model.test.mjs", "label": "tests/event-model.test.mjs", "cluster": "tests", "loc": 117, "deg": 0, "testedBy": 0}, {"id": "tests/feed-health.test.mjs", "label": "tests/feed-health.test.mjs", "cluster": "tests", "loc": 71, "deg": 0, "testedBy": 0}, {"id": "tests/headline-cache.test.mjs", "label": "tests/headline-cache.test.mjs", "cluster": "tests", "loc": 87, "deg": 0, "testedBy": 0}, {"id": "tests/heat-model.test.mjs", "label": "tests/heat-model.test.mjs", "cluster": "tests", "loc": 63, "deg": 0, "testedBy": 0}, {"id": "tests/ipc-matrix.test.js", "label": "tests/ipc-matrix.test.js", "cluster": "tests", "loc": 159, "deg": 0, "testedBy": 0}, {"id": "tests/ipc-policy.test.js", "label": "tests/ipc-policy.test.js", "cluster": "tests", "loc": 126, "deg": 0, "testedBy": 0}, {"id": "tests/monitor-proxy.test.js", "label": "tests/monitor-proxy.test.js", "cluster": "tests", "loc": 132, "deg": 0, "testedBy": 0}, {"id": "tests/monitor-scheduler.test.js", "label": "tests/monitor-scheduler.test.js", "cluster": "tests", "loc": 206, "deg": 0, "testedBy": 0}, {"id": "tests/pip-bar-wiring.test.js", "label": "tests/pip-bar-wiring.test.js", "cluster": "tests", "loc": 146, "deg": 0, "testedBy": 0}, {"id": "tests/pip-geometry.test.js", "label": "tests/pip-geometry.test.js", "cluster": "tests", "loc": 601, "deg": 0, "testedBy": 0}, {"id": "tests/portable-janitor.test.js", "label": "tests/portable-janitor.test.js", "cluster": "tests", "loc": 200, "deg": 0, "testedBy": 0}, {"id": "tests/security-matrix.test.js", "label": "tests/security-matrix.test.js", "cluster": "tests", "loc": 118, "deg": 0, "testedBy": 0}, {"id": "tests/security.test.js", "label": "tests/security.test.js", "cluster": "tests", "loc": 50, "deg": 0, "testedBy": 0}, {"id": "tests/shared-text.test.mjs", "label": "tests/shared-text.test.mjs", "cluster": "tests", "loc": 142, "deg": 0, "testedBy": 0}, {"id": "tests/sitrep-model.test.mjs", "label": "tests/sitrep-model.test.mjs", "cluster": "tests", "loc": 83, "deg": 0, "testedBy": 0}, {"id": "tests/store-migrations.test.js", "label": "tests/store-migrations.test.js", "cluster": "tests", "loc": 91, "deg": 0, "testedBy": 0}, {"id": "tests/store.test.js", "label": "tests/store.test.js", "cluster": "tests", "loc": 153, "deg": 0, "testedBy": 0}, {"id": "tests/trend-model.test.mjs", "label": "tests/trend-model.test.mjs", "cluster": "tests", "loc": 59, "deg": 0, "testedBy": 0}, {"id": "tests/watch-model.test.mjs", "label": "tests/watch-model.test.mjs", "cluster": "tests", "loc": 77, "deg": 0, "testedBy": 0}, {"id": "traytest.js", "label": "traytest.js", "cluster": "tests", "loc": 250, "deg": 0, "testedBy": 0}, {"id": "uitest.js", "label": "uitest.js", "cluster": "tests", "loc": 287, "deg": 0, "testedBy": 0}], "edges": [{"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/database.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/ipc.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/scheduler.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/auto-clicker.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/key-presser.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/routine.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/remote-control.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/tab-clicker.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/prompt-forge.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/clipboard-guard.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/services/ghost-cursor.ts", "kind": "import"}, {"from": "src/automation/main/bootstrap.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/shared/types.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/shared/ipc-channels.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/utils/encryption.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/clipboard-guard.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/credential-vault.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/opencode-config.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/opencode-writer.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/notification-service.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/leetcode-tracker.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/social-posters.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/scheduler.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/logs.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/routine.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/draft.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/browser-checkin.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/browser-automation.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/preset-service.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/remote-control.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/alert-service.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/opencode-test.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/prompt-forge.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/auto-clicker.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/key-presser.ts", "kind": "import"}, {"from": "src/automation/main/ipc.ts", "to": "src/automation/main/services/tab-clicker.ts", "kind": "import"}, {"from": "src/automation/main/services/alert-service.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/alert-service.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/alert-service.ts", "to": "src/automation/main/services/alerts-types.ts", "kind": "import"}, {"from": "src/automation/main/services/app-config.ts", "to": "src/automation/main/services/database.ts", "kind": "import"}, {"from": "src/automation/main/services/app-config.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/auto-clicker.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/services/auto-clicker.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/auto-clicker.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/services/auto-clicker.ts", "to": "src/automation/main/services/ghost-cursor.ts", "kind": "import"}, {"from": "src/automation/main/services/auto-clicker.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-automation.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-automation.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-automation.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-checkin.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-checkin.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-checkin.ts", "to": "src/automation/main/services/credential-vault.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-checkin.ts", "to": "src/automation/main/services/routine-state.ts", "kind": "import"}, {"from": "src/automation/main/services/browser-checkin.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/clipboard-guard.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/credential-vault.ts", "to": "src/automation/main/utils/encryption.ts", "kind": "import"}, {"from": "src/automation/main/services/credential-vault.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/credential-vault.ts", "to": "src/automation/main/services/database.ts", "kind": "import"}, {"from": "src/automation/main/services/database.ts", "to": "src/automation/main/db.ts", "kind": "import"}, {"from": "src/automation/main/services/database.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/services/database.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/draft.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/services/draft.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/draft.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/services/draft.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/key-presser.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/key-presser.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/services/key-presser.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/leetcode-tracker.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/leetcode-tracker.ts", "to": "src/automation/main/services/notification-service.ts", "kind": "import"}, {"from": "src/automation/main/services/leetcode-tracker.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/logs.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/services/logs.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/services/database.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/services/alert-service.ts", "kind": "import"}, {"from": "src/automation/main/services/notification-service.ts", "to": "src/automation/main/services/alerts-types.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-config.ts", "to": "src/automation/main/services/jsonc.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-config.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-test.ts", "to": "src/automation/main/services/credential-vault.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-test.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-writer.ts", "to": "src/automation/main/services/credential-vault.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-writer.ts", "to": "src/automation/main/services/jsonc.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-writer.ts", "to": "src/automation/main/services/opencode-config.ts", "kind": "import"}, {"from": "src/automation/main/services/opencode-writer.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/preset-service.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/services/preset-service.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/prompt-forge.ts", "to": "src/automation/main/utils/encryption.ts", "kind": "import"}, {"from": "src/automation/main/services/prompt-forge.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/prompt-forge.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/remote-web.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/auto-clicker.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/notification-service.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/scheduler.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/leetcode-tracker.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/routine.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/browser-checkin.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/services/alert-service.ts", "kind": "import"}, {"from": "src/automation/main/services/remote-control.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/routine-state.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/routine-state.ts", "to": "src/automation/main/services/database.ts", "kind": "import"}, {"from": "src/automation/main/services/routine-state.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/leetcode-tracker.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/draft.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/browser-checkin.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/social-posters.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/notification-service.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/services/routine-state.ts", "kind": "import"}, {"from": "src/automation/main/services/routine.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/services/credential-vault.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/services/notification-service.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/services/leetcode-tracker.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/services/routine.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/services/windows.ts", "kind": "import"}, {"from": "src/automation/main/services/scheduler.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/social-posters.ts", "to": "src/automation/main/services/database.ts", "kind": "import"}, {"from": "src/automation/main/services/social-posters.ts", "to": "src/automation/main/services/credential-vault.ts", "kind": "import"}, {"from": "src/automation/main/services/social-posters.ts", "to": "src/automation/main/services/app-config.ts", "kind": "import"}, {"from": "src/automation/main/services/social-posters.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/tab-clicker.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/services/tab-clicker.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/services/windows.ts", "to": "src/automation/main/adapters/host.ts", "kind": "import"}, {"from": "src/automation/main/utils/encryption.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/main/utils/encryption.ts", "to": "src/automation/main/utils/logger.ts", "kind": "import"}, {"from": "src/automation/main/utils/logger.ts", "to": "src/automation/main/paths.ts", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/Dashboard.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/Daily.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/CredentialVault.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/Providers.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/Social.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/Notifications.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/Settings.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/AutoClick.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/pages/PromptForge.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/components/ToastHost.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/components/CommandPalette.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/i18n.ts", "kind": "import"}, {"from": "src/automation/renderer/src/App.tsx", "to": "src/automation/renderer/src/lib/theme.ts", "kind": "import"}, {"from": "src/automation/renderer/src/global.d.ts", "to": "src/automation/preload/index.ts", "kind": "import"}, {"from": "src/automation/renderer/src/i18n.ts", "to": "src/automation/renderer/src/locales/en.json", "kind": "import"}, {"from": "src/automation/renderer/src/i18n.ts", "to": "src/automation/renderer/src/locales/vi.json", "kind": "import"}, {"from": "src/automation/renderer/src/main.tsx", "to": "src/automation/renderer/src/App.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/main.tsx", "to": "src/automation/renderer/src/components/ErrorBoundary.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/main.tsx", "to": "src/automation/renderer/src/lib/theme.ts", "kind": "import"}, {"from": "src/automation/renderer/src/components/CommandPalette.tsx", "to": "src/automation/renderer/src/lib/tasks.ts", "kind": "import"}, {"from": "src/automation/renderer/src/components/CommandPalette.tsx", "to": "src/automation/renderer/src/lib/theme.ts", "kind": "import"}, {"from": "src/automation/renderer/src/components/CommandPalette.tsx", "to": "src/automation/renderer/src/lib/toast.ts", "kind": "import"}, {"from": "src/automation/renderer/src/components/RoutineSettings.tsx", "to": "src/automation/renderer/src/hooks/useApiKeys.ts", "kind": "import"}, {"from": "src/automation/renderer/src/components/TaskList.tsx", "to": "src/automation/renderer/src/lib/tasks.ts", "kind": "import"}, {"from": "src/automation/renderer/src/components/ToastHost.tsx", "to": "src/automation/renderer/src/lib/toast.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Daily.tsx", "to": "src/automation/renderer/src/lib/compose.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Dashboard.tsx", "to": "src/automation/renderer/src/components/TaskList.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Dashboard.tsx", "to": "src/automation/renderer/src/components/LeetCodeCard.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Dashboard.tsx", "to": "src/automation/renderer/src/components/DailyStrip.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/OpencodeProviders.tsx", "to": "src/automation/renderer/src/hooks/useApiKeys.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/PromptForge.tsx", "to": "src/automation/renderer/src/components/PromptForgeMarkdown.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/PromptForge.tsx", "to": "src/automation/renderer/src/components/PromptForgeModals.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Providers.tsx", "to": "src/automation/renderer/src/pages/OpencodeProviders.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Providers.tsx", "to": "src/automation/renderer/src/pages/Automation.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Settings.tsx", "to": "src/automation/renderer/src/hooks/useApiKeys.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Settings.tsx", "to": "src/automation/renderer/src/i18n.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Settings.tsx", "to": "src/automation/renderer/src/lib/theme.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Settings.tsx", "to": "src/automation/renderer/src/components/LogsPanel.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Settings.tsx", "to": "src/automation/renderer/src/components/RoutineSettings.tsx", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Social.tsx", "to": "src/automation/renderer/src/hooks/useApiKeys.ts", "kind": "import"}, {"from": "src/automation/renderer/src/pages/Social.tsx", "to": "src/automation/renderer/src/lib/compose.ts", "kind": "import"}, {"from": "src/automation/shared/constants.ts", "to": "src/automation/shared/types.ts", "kind": "import"}, {"from": "src/main/automation-host.js", "to": "src/main/automation-window.js", "kind": "import"}, {"from": "src/main/automation-host.js", "to": "src/main/automation-migrate.js", "kind": "import"}, {"from": "src/main/automation-window.js", "to": "src/main/security.js", "kind": "import"}, {"from": "src/main/store-migrations.js", "to": "src/main/atomic-write.js", "kind": "import"}, {"from": "src/main/store-migrations.js", "to": "src/main/store.js", "kind": "import"}, {"from": "src/main/store.js", "to": "src/main/atomic-write.js", "kind": "import"}, {"from": "src/monitor/air-quality.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/air-quality.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/air-quality.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/alerts.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/alerts.js", "to": "src/monitor/events.js", "kind": "import"}, {"from": "src/monitor/base-layers.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/chokepoints.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/country-risk.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/country-risk.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/country-risk.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/country-risk.js", "to": "src/monitor/news.js", "kind": "import"}, {"from": "src/monitor/country-risk.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/country-risk.js", "to": "src/monitor/event-view.js", "kind": "import"}, {"from": "src/monitor/cyber.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/cyber.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/cyber.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/cyber.js", "to": "src/monitor/cyber-model.mjs", "kind": "import"}, {"from": "src/monitor/daynight.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/devices.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/devices.js", "to": "src/monitor/bridge.js", "kind": "import"}, {"from": "src/monitor/disasters.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/disasters.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/disasters.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/disasters.js", "to": "src/monitor/events.js", "kind": "import"}, {"from": "src/monitor/disasters.js", "to": "src/monitor/threat-level.js", "kind": "import"}, {"from": "src/monitor/earthcam.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/event-model.mjs", "to": "src/monitor/country-codes.mjs", "kind": "import"}, {"from": "src/monitor/event-store.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/event-view.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/event-view.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/event-view.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/event-view.js", "to": "src/monitor/pins.js", "kind": "import"}, {"from": "src/monitor/event-view.js", "to": "src/monitor/trending.js", "kind": "import"}, {"from": "src/monitor/event-view.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/events.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/events.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/events.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/finance.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/finance.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/finance.js", "to": "src/monitor/worldbank.js", "kind": "import"}, {"from": "src/monitor/geopolitics.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/geopolitics.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/geopolitics.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/geopolitics.js", "to": "src/monitor/events.js", "kind": "import"}, {"from": "src/monitor/geopolitics.js", "to": "src/monitor/threat-level.js", "kind": "import"}, {"from": "src/monitor/geopolitics.js", "to": "src/monitor/country-risk.js", "kind": "import"}, {"from": "src/monitor/infrastructure.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/infrastructure.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/infrastructure.js", "to": "src/monitor/worldbank.js", "kind": "import"}, {"from": "src/monitor/launches.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/launches.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/layer-toggles.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/layer-toggles.js", "to": "src/monitor/quakes.js", "kind": "import"}, {"from": "src/monitor/layer-toggles.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/layer-toggles.js", "to": "src/monitor/daynight.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/bridge.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/widgets.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/widgets-ui.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/sys-status.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/net-io.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/devices.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/threat-level.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/timeline.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/base-layers.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/layer-toggles.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/daynight.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/markets.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/sidebar-tabs.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/news.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/quakes.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/country-risk.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/chokepoints.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/realtime.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/earthcam.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/palette.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/launches.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/event-view.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/watchlist.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/cyber.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/sitrep.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/weather.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/disasters.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/geopolitics.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/air-quality.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/space-weather.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/finance.js", "kind": "import"}, {"from": "src/monitor/main.js", "to": "src/monitor/infrastructure.js", "kind": "import"}, {"from": "src/monitor/map-engine.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/layer-toggles.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/chokepoints.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/sites.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/heat-model.mjs", "kind": "import"}, {"from": "src/monitor/map-layers.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/markets.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/net-io.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/net-io.js", "to": "src/monitor/bridge.js", "kind": "import"}, {"from": "src/monitor/net.js", "to": "src/monitor/bridge.js", "kind": "import"}, {"from": "src/monitor/net.js", "to": "src/monitor/feed-health.mjs", "kind": "import"}, {"from": "src/monitor/net.js", "to": "src/monitor/headline-cache.mjs", "kind": "import"}, {"from": "src/monitor/net.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/news.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/news.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/news.js", "to": "src/monitor/headline-cache.mjs", "kind": "import"}, {"from": "src/monitor/news.js", "to": "src/monitor/news-sources.json", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/pins.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/event-view.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/sidebar-tabs.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/layer-toggles.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/widgets.js", "kind": "import"}, {"from": "src/monitor/palette.js", "to": "src/monitor/country-risk.js", "kind": "import"}, {"from": "src/monitor/quakes.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/quakes.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/quakes.js", "to": "src/monitor/events.js", "kind": "import"}, {"from": "src/monitor/quakes.js", "to": "src/monitor/threat-level.js", "kind": "import"}, {"from": "src/monitor/realtime.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/realtime.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/route-explorer.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/route-explorer.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/route-explorer.js", "to": "src/monitor/chokepoints.js", "kind": "import"}, {"from": "src/monitor/scenarios.js", "to": "src/monitor/map-engine.js", "kind": "import"}, {"from": "src/monitor/scenarios.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/country-risk.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/finance.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/infrastructure.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/scenarios.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/route-explorer.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/event-view.js", "kind": "import"}, {"from": "src/monitor/sidebar-tabs.js", "to": "src/monitor/watchlist.js", "kind": "import"}, {"from": "src/monitor/sites.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/sites.js", "to": "src/monitor/layer-toggles.js", "kind": "import"}, {"from": "src/monitor/sites.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/sitrep-model.mjs", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/sitrep.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/sitrep.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/sitrep.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/sitrep.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/sitrep.js", "to": "src/monitor/sitrep-model.mjs", "kind": "import"}, {"from": "src/monitor/sitrep.js", "to": "src/monitor/sidebar-tabs.js", "kind": "import"}, {"from": "src/monitor/space-weather.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/space-weather.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/sys-status.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/sys-status.js", "to": "src/monitor/bridge.js", "kind": "import"}, {"from": "src/monitor/sys-status.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/threat-level.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/timeline.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/trending.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/trending.js", "to": "src/monitor/trend-model.mjs", "kind": "import"}, {"from": "src/monitor/trending.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/watch-model.mjs", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/event-model.mjs", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/watch-model.mjs", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/event-store.js", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/country-risk.js", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/event-view.js", "kind": "import"}, {"from": "src/monitor/watchlist.js", "to": "src/monitor/alerts.js", "kind": "import"}, {"from": "src/monitor/weather.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/weather.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/weather.js", "to": "src/monitor/map-layers.js", "kind": "import"}, {"from": "src/monitor/weather.js", "to": "src/monitor/events.js", "kind": "import"}, {"from": "src/monitor/widgets-ui.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/widgets-ui.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/monitor/widgets.js", "to": "src/monitor/utils.js", "kind": "import"}, {"from": "src/monitor/worldbank.js", "to": "src/monitor/net.js", "kind": "import"}, {"from": "src/renderer/canvas.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/canvas.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/canvas.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "src/renderer/canvas.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/capture.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/capture.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/capture.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/capture.js", "to": "src/renderer/settings.js", "kind": "import"}, {"from": "src/renderer/capture.js", "to": "src/renderer/camera.js", "kind": "import"}, {"from": "src/renderer/composer.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/composer.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "src/renderer/composer.js", "to": "src/renderer/canvas.js", "kind": "import"}, {"from": "src/renderer/composer.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/dragdrop.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/dragdrop.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/dragdrop.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "src/renderer/emoji.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/emoji.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/gallery.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/gallery.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/gallery.js", "to": "src/renderer/dialog.js", "kind": "import"}, {"from": "src/renderer/gallery.js", "to": "src/renderer/pip.js", "kind": "import"}, {"from": "src/renderer/interactions.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/interactions.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/interactions.js", "to": "src/renderer/utils.js", "kind": "import"}, {"from": "src/renderer/interactions.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/interactions.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "src/renderer/interactions.js", "to": "src/renderer/search.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/utils.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/settings.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/emoji.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/interactions.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/search.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/composer.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/dragdrop.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/voice.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/canvas.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/capture.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/gallery.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/recprefs.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/sidebar.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/tip.js", "kind": "import"}, {"from": "src/renderer/main.js", "to": "src/renderer/panelsize.js", "kind": "import"}, {"from": "src/renderer/messages.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/messages.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/messages.js", "to": "src/renderer/utils.js", "kind": "import"}, {"from": "src/renderer/messages.js", "to": "src/renderer/markdown.js", "kind": "import"}, {"from": "src/renderer/messages.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/messages.js", "to": "src/renderer/sidebar.js", "kind": "import"}, {"from": "src/renderer/panelsize.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/panelsize.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/panelsize.js", "to": "src/renderer/settings.js", "kind": "import"}, {"from": "src/renderer/recprefs.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/recprefs.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/recprefs.js", "to": "src/renderer/settings.js", "kind": "import"}, {"from": "src/renderer/recprefs.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/recprefs.js", "to": "src/renderer/pip.js", "kind": "import"}, {"from": "src/renderer/recprefs.js", "to": "src/renderer/capture.js", "kind": "import"}, {"from": "src/renderer/search.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/search.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/search.js", "to": "src/renderer/utils.js", "kind": "import"}, {"from": "src/renderer/search.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "src/renderer/search.js", "to": "src/renderer/sidebar.js", "kind": "import"}, {"from": "src/renderer/settings.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/settings.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/settings.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/settings.js", "to": "src/renderer/dialog.js", "kind": "import"}, {"from": "src/renderer/sidebar.js", "to": "src/renderer/state.js", "kind": "import"}, {"from": "src/renderer/sidebar.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/sidebar.js", "to": "src/renderer/utils.js", "kind": "import"}, {"from": "src/renderer/sidebar.js", "to": "src/renderer/dialog.js", "kind": "import"}, {"from": "src/renderer/sidebar.js", "to": "src/renderer/settings.js", "kind": "import"}, {"from": "src/renderer/toast.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/utils.js", "to": "src/shared/text.mjs", "kind": "import"}, {"from": "src/renderer/voice.js", "to": "src/renderer/dom.js", "kind": "import"}, {"from": "src/renderer/voice.js", "to": "src/renderer/toast.js", "kind": "import"}, {"from": "src/renderer/voice.js", "to": "src/renderer/messages.js", "kind": "import"}, {"from": "main.js", "to": "src/main/portable-janitor.js", "kind": "import"}, {"from": "main.js", "to": "src/main/atomic-write.js", "kind": "import"}, {"from": "main.js", "to": "src/main/store.js", "kind": "import"}, {"from": "main.js", "to": "src/main/store-migrations.js", "kind": "import"}, {"from": "main.js", "to": "src/main/ipc-policy.js", "kind": "import"}, {"from": "main.js", "to": "src/main/security.js", "kind": "import"}, {"from": "main.js", "to": "src/main/monitor-proxy.js", "kind": "import"}, {"from": "main.js", "to": "src/main/monitor-scheduler.js", "kind": "import"}, {"from": "main.js", "to": "src/main/pip-geometry.js", "kind": "import"}, {"from": "main.js", "to": "src/main/automation-host.js", "kind": "import"}, {"from": "main.js", "to": "main.js", "kind": "import"}, {"from": "audittest.js", "to": "main.js", "kind": "test"}, {"from": "camtest.js", "to": "main.js", "kind": "test"}, {"from": "camtest.js", "to": "src/renderer/camera.js", "kind": "test"}, {"from": "captest.js", "to": "main.js", "kind": "test"}, {"from": "combotest.js", "to": "main.js", "kind": "test"}, {"from": "gallerytest.js", "to": "main.js", "kind": "test"}, {"from": "hudtest.js", "to": "main.js", "kind": "test"}, {"from": "menutest.js", "to": "main.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/finance.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/geopolitics.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/disasters.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/alerts.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/main/monitor-scheduler.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/event-store.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/event-view.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/country-risk.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/watchlist.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/net.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/trending.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/pins.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/layer-toggles.js", "kind": "test"}, {"from": "monitortest.js", "to": "src/monitor/map-layers.js", "kind": "test"}, {"from": "piptest.js", "to": "main.js", "kind": "test"}, {"from": "rectest.js", "to": "main.js", "kind": "test"}, {"from": "reviewtest.js", "to": "main.js", "kind": "test"}, {"from": "searchtest.js", "to": "main.js", "kind": "test"}, {"from": "traytest.js", "to": "main.js", "kind": "test"}, {"from": "uitest.js", "to": "main.js", "kind": "test"}, {"from": "tests/atomic-write.test.js", "to": "src/main/atomic-write.js", "kind": "test"}, {"from": "tests/automation-app-smoke.cjs", "to": "main.js", "kind": "test"}, {"from": "tests/automation-app-smoke.cjs", "to": "src/main/automation-host.js", "kind": "test"}, {"from": "tests/automation-policy.test.js", "to": "src/main/ipc-policy.js", "kind": "test"}, {"from": "tests/cyber-model.test.mjs", "to": "src/monitor/cyber-model.mjs", "kind": "test"}, {"from": "tests/event-model.test.mjs", "to": "src/monitor/event-model.mjs", "kind": "test"}, {"from": "tests/feed-health.test.mjs", "to": "src/monitor/feed-health.mjs", "kind": "test"}, {"from": "tests/headline-cache.test.mjs", "to": "src/monitor/headline-cache.mjs", "kind": "test"}, {"from": "tests/heat-model.test.mjs", "to": "src/monitor/heat-model.mjs", "kind": "test"}, {"from": "tests/ipc-matrix.test.js", "to": "src/main/ipc-policy.js", "kind": "test"}, {"from": "tests/ipc-policy.test.js", "to": "src/main/ipc-policy.js", "kind": "test"}, {"from": "tests/monitor-proxy.test.js", "to": "src/main/monitor-proxy.js", "kind": "test"}, {"from": "tests/monitor-scheduler.test.js", "to": "src/main/monitor-scheduler.js", "kind": "test"}, {"from": "tests/pip-bar-wiring.test.js", "to": "src/main/pip-geometry.js", "kind": "test"}, {"from": "tests/pip-geometry.test.js", "to": "src/main/pip-geometry.js", "kind": "test"}, {"from": "tests/portable-janitor.test.js", "to": "src/main/portable-janitor.js", "kind": "test"}, {"from": "tests/security-matrix.test.js", "to": "src/main/security.js", "kind": "test"}, {"from": "tests/security.test.js", "to": "src/main/security.js", "kind": "test"}, {"from": "tests/shared-text.test.mjs", "to": "src/shared/text.mjs", "kind": "test"}, {"from": "tests/sitrep-model.test.mjs", "to": "src/monitor/sitrep-model.mjs", "kind": "test"}, {"from": "tests/store-migrations.test.js", "to": "src/main/store-migrations.js", "kind": "test"}, {"from": "tests/store.test.js", "to": "src/main/store.js", "kind": "test"}, {"from": "tests/trend-model.test.mjs", "to": "src/monitor/trend-model.mjs", "kind": "test"}, {"from": "tests/watch-model.test.mjs", "to": "src/monitor/event-model.mjs", "kind": "test"}, {"from": "tests/watch-model.test.mjs", "to": "src/monitor/watch-model.mjs", "kind": "test"}]};
+
+/* ---------- helpers ---------- */
+const NS = "http://www.w3.org/2000/svg";
+const el = (n, a = {}) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+const fmt = n => n.toLocaleString("en-US");
+
+// deterministic RNG so the layout is stable between loads
+let seed = 20261201;
+const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+
+/* ---------- clusters ---------- */
+const CLUSTERS = {
+  "root":        { name: "Composition root (main.js)",        color: "#d55e00" },
+  "main":        { name: "Main-process policy/persistence",   color: "#e69f00" },
+  "chat":        { name: "Chat renderer (cửa sổ chat)",       color: "#0072b2" },
+  "monitor":     { name: "World Monitor (trang ẩn)",          color: "#cc79a7" },
+  "auto-main":   { name: "TaskOrbit — main services",         color: "#009e73" },
+  "auto-ui":     { name: "TaskOrbit — React workspace",       color: "#56b4e9" },
+  "auto-shared": { name: "TaskOrbit — IPC contract",          color: "#8b6bb8" },
+  "auto-preload":{ name: "TaskOrbit — preload",               color: "#8b6bb8" },
+  "shared":      { name: "Shared pure helpers",               color: "#f0c442" },
+  "tests":       { name: "Tests (unit + E2E)",                color: "#9a9a9a" },
+  "other":       { name: "Khác (HTML/CSS trang)",             color: "#666666" },
+};
+
+/* ---------- stats strip ---------- */
+const byId = Object.fromEntries(DATA.nodes.map(n => [n.id, n]));
+const totalLoc = DATA.nodes.reduce((s, n) => s + n.loc, 0);
+const testedCount = DATA.nodes.filter(n => n.testedBy > 0 && n.cluster !== "tests").length;
+const srcCount = DATA.nodes.filter(n => n.cluster !== "tests").length;
+const statDefs = [
+  [fmt(DATA.nodes.length), "node (file)"],
+  [fmt(DATA.edges.length), "cạnh dependency"],
+  [fmt(totalLoc), "tổng dòng code"],
+  [testedCount + " / " + srcCount, "module có unit test"],
+];
+document.getElementById("stats").innerHTML = statDefs.map(([b, s]) =>
+  `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
+
+/* ---------- layout simulation ---------- */
+const nodes = DATA.nodes.map(n => ({
+  ...n,
+  x: (rand() - 0.5) * 900,
+  y: (rand() - 0.5) * 700,
+  vx: 0, vy: 0,
+  r: Math.max(3.4, Math.min(16, 3.2 + Math.sqrt(n.loc) * 0.42)),
+  deg: 0,
+}));
+const nodeById = Object.fromEntries(nodes.map(n => [n.id, n]));
+
+// cluster anchors on a ring
+const clusterKeys = [...new Set(nodes.map(n => n.cluster))];
+const anchors = {};
+clusterKeys.forEach((k, i) => {
+  const a = (i / clusterKeys.length) * Math.PI * 2;
+  anchors[k] = { x: Math.cos(a) * 380, y: Math.sin(a) * 285 };
+});
+
+const edges = DATA.edges
+  .filter(e => nodeById[e.from] && nodeById[e.to])
+  .map(e => ({ ...e, s: nodeById[e.from], t: nodeById[e.to] }));
+edges.forEach(e => { e.s.deg++; e.t.deg++; });
+
+const ITER = 380;
+for (let it = 0; it < ITER; it++) {
+  const alpha = 1 - it / ITER;
+  // repulsion (n^2, fine for ~200 nodes)
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    for (let j = i + 1; j < nodes.length; j++) {
+      const b = nodes[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 1) { dx = rand() - 0.5; dy = rand() - 0.5; d2 = 1; }
+      const f = Math.min(2.6, 2700 / d2) * alpha;
+      const d = Math.sqrt(d2);
+      a.vx -= (dx / d) * f; a.vy -= (dy / d) * f;
+      b.vx += (dx / d) * f; b.vy += (dy / d) * f;
+    }
+  }
+  // springs
+  for (const e of edges) {
+    const want = e.s.cluster === e.t.cluster ? 46 : 130;
+    let dx = e.t.x - e.s.x, dy = e.t.y - e.s.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const f = (d - want) * 0.045 * alpha;
+    e.s.vx += (dx / d) * f; e.s.vy += (dy / d) * f;
+    e.t.vx -= (dx / d) * f; e.t.vy -= (dy / d) * f;
+  }
+  // cluster gravity + damping
+  for (const n of nodes) {
+    const an = anchors[n.cluster];
+    n.vx += (an.x - n.x) * 0.012 * alpha;
+    n.vy += (an.y - n.y) * 0.012 * alpha;
+    n.vx *= 0.82; n.vy *= 0.82;
+    n.x += n.vx; n.y += n.vy;
+  }
+}
+
+/* ---------- render ---------- */
+const svg = document.getElementById("svg");
+const gRoot = el("g", { id: "viewport" });
+const gEdges = el("g"), gNodes = el("g");
+gRoot.append(gEdges, gNodes);
+svg.append(gRoot);
+
+const edgeEls = edges.map(e => {
+  const line = el("line", {
+    class: "edge" + (e.kind === "test" ? " test" : ""),
+    stroke: undefined,
+    style: e.kind === "test" ? undefined : `--ec:${CLUSTERS[e.s.cluster].color}`,
+    x1: e.s.x, y1: e.s.y, x2: e.t.x, y2: e.t.y,
+  });
+  gEdges.append(line);
+  return { e, line };
+});
+
+const nodeEls = nodes.map(n => {
+  const g = el("g", {
+    class: "node" + (n.testedBy > 0 || n.cluster === "tests" ? "" : " untested") + (n.deg >= 12 ? " hot" : ""),
+    tabindex: "0", role: "button",
+    "aria-label": `${n.label}, ${n.loc} dòng, ${n.deg} kết nối`,
+    transform: `translate(${n.x},${n.y})`,
+  });
+  const c = el("circle", {
+    r: n.r,
+    fill: CLUSTERS[n.cluster].color,
+    stroke: CLUSTERS[n.cluster].color,
+  });
+  g.append(c);
+  if (n.deg >= 10 || ["root", "shared", "auto-shared", "auto-preload"].includes(n.cluster)) {
+    const t = el("text", { x: n.r + 3, y: 2.8 });
+    t.textContent = n.label.replace(/^auto\//, "").replace(/\.(js|mjs|ts|tsx)$/, "");
+    g.append(t);
+  }
+  gNodes.append(g);
+  return { n, g, c };
+});
+
+/* ---------- pan / zoom / drag ---------- */
+const view = { k: 1, tx: 0, ty: 0 };
+function applyView() { gRoot.setAttribute("transform", `translate(${view.tx},${view.ty}) scale(${view.k})`); }
+
+/* fit view */
+(() => {
+  const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+  const minX = Math.min(...xs) - 60, maxX = Math.max(...xs) + 140;
+  const minY = Math.min(...ys) - 40, maxY = Math.max(...ys) + 60;
+  const box = svg.getBoundingClientRect();
+  const k = Math.min(box.width / (maxX - minX), box.height / (maxY - minY), 1.25);
+  view.k = k;
+  view.tx = (box.width - (minX + maxX) * k) / 2;
+  view.ty = (box.height - (minY + maxY) * k) / 2;
+  applyView();
+})();
+
+function toWorld(cx, cy) {
+  const b = svg.getBoundingClientRect();
+  return { x: (cx - b.left - view.tx) / view.k, y: (cy - b.top - view.ty) / view.k };
+}
+
+let pan = null, dragNode = null;
+svg.addEventListener("pointerdown", ev => {
+  const g = ev.target.closest(".node");
+  if (g) {
+    const rec = nodeEls.find(r => r.g === g);
+    dragNode = rec;
+    rec.g.setPointerCapture(ev.pointerId);
+    select(rec.n);
+  } else {
+    pan = { x: ev.clientX, y: ev.clientY, tx: view.tx, ty: view.ty };
+    svg.classList.add("panning");
+    svg.setPointerCapture(ev.pointerId);
+    clearSelection();
+  }
+});
+svg.addEventListener("pointermove", ev => {
+  if (dragNode) {
+    const w = toWorld(ev.clientX, ev.clientY);
+    dragNode.n.x = w.x; dragNode.n.y = w.y; dragNode.n.vx = dragNode.n.vy = 0;
+    updatePositions();
+  } else if (pan) {
+    view.tx = pan.tx + (ev.clientX - pan.x);
+    view.ty = pan.ty + (ev.clientY - pan.y);
+    applyView();
+  }
+});
+const endDrag = ev => {
+  if (dragNode) { try { dragNode.g.releasePointerCapture(ev.pointerId); } catch {} }
+  dragNode = null; pan = null; svg.classList.remove("panning");
+};
+svg.addEventListener("pointerup", endDrag);
+svg.addEventListener("pointercancel", endDrag);
+svg.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  const b = svg.getBoundingClientRect();
+  const mx = ev.clientX - b.left, my = ev.clientY - b.top;
+  const factor = ev.deltaY < 0 ? 1.12 : 1 / 1.12;
+  const k2 = Math.min(4, Math.max(0.22, view.k * factor));
+  view.tx = mx - (mx - view.tx) * (k2 / view.k);
+  view.ty = my - (my - view.ty) * (k2 / view.k);
+  view.k = k2;
+  applyView();
+}, { passive: false });
+
+function updatePositions() {
+  for (const { n, g } of nodeEls) g.setAttribute("transform", `translate(${n.x},${n.y})`);
+  for (const { e, line } of edgeEls) {
+    line.setAttribute("x1", e.s.x); line.setAttribute("y1", e.s.y);
+    line.setAttribute("x2", e.t.x); line.setAttribute("y2", e.t.y);
+  }
+}
+
+/* ---------- selection & details ---------- */
+const side = document.getElementById("side");
+let selected = null;
+
+function neighborsOf(n) {
+  const ins = [], outs = [], tests = [];
+  for (const e of edges) {
+    if (e.from === n.id) (e.kind === "test" ? tests : outs).push(e.to);
+    if (e.to === n.id) {
+      if (e.kind === "test") tests.push(e.from);
+      else ins.push(e.from);
+    }
+  }
+  return { ins: [...new Set(ins)], outs: [...new Set(outs)], tests: [...new Set(tests)] };
+}
+
+function defaultSide() {
+  side.innerHTML = `
+    <h2>Cách đọc</h2>
+    <p class="empty">Di chuột hoặc click một node để xem chi tiết: số dòng, fan-in/fan-out,
+    module kề và test bao phủ nó. Click nền để bỏ chọn.</p>
+    <h2>Chú giải</h2>
+    <div class="legend">
+      <div class="lg"><span style="width:11px;height:11px;border-radius:50%;border:1.5px solid var(--muted-foreground);"></span> viền nét đứt = chưa có unit test trực tiếp</div>
+      <div class="lg"><span style="width:11px;height:11px;border-radius:50%;background:var(--muted-foreground);"></span> node đặc = có unit test require vào nó</div>
+      <div class="lg"><span style="width:16px;height:0;border-top:1.5px solid var(--muted-foreground);"></span> cạnh thường = import/require</div>
+      <div class="lg"><span style="width:16px;height:0;border-top:1.5px dashed var(--success,#3faa6c);"></span> cạnh đứt = test → module được test</div>
+    </div>
+    <h2>Nhóm</h2>
+    <div class="legend">${clusterKeys.map(k => {
+      const cnt = nodes.filter(n => n.cluster === k).length;
+      return `<div class="lg"><span class="dot" style="--c:${CLUSTERS[k].color}"></span>${CLUSTERS[k].name}<span class="n">${cnt}</span></div>`;
+    }).join("")}</div>`;
+}
+
+function showDetails(n) {
+  const { ins, outs, tests } = neighborsOf(n);
+  const line = (label, list, color) => `
+    <h2>${label} (${list.length})</h2>
+    ${list.length ? list.slice(0, 14).map(id =>
+      `<div class="nbr" data-id="${id}" style="color:${color || "inherit"}">${byId[id].label}</div>`).join("")
+      + (list.length > 14 ? `<div class="empty">… +${list.length - 14} nữa</div>` : "")
+      : `<div class="empty">không có</div>`}`;
+  side.innerHTML = `
+    <h2>Module đang chọn</h2>
+    <div class="path">${n.id}</div>
+    <div style="margin-top:8px">
+      <div class="kv"><span>Nhóm</span><span class="tag" style="border-color:${CLUSTERS[n.cluster].color}">${CLUSTERS[n.cluster].name}</span></div>
+      <div class="kv"><span>Dòng code</span><b>${fmt(n.loc)}</b></div>
+      <div class="kv"><span>Fan-out (nó gọi)</span><b>${outs.length}</b></div>
+      <div class="kv"><span>Fan-in (bị gọi)</span><b>${ins.length}</b></div>
+      <div class="kv"><span>Unit test trực tiếp</span><b>${tests.length ? tests.length + " file" : "—"}</b></div>
+    </div>
+    ${line("Nó import", outs)}
+    ${line("Được import bởi", ins)}
+    ${line("Test require vào nó", tests, "var(--success,#3faa6c)")}`;
+  side.querySelectorAll(".nbr").forEach(d =>
+    d.addEventListener("click", () => { const t = byId[d.dataset.id]; if (t) { select(t); centerOn(t); } }));
+}
+
+function highlight(n) {
+  svg.classList.add("hl");
+  nodeEls.forEach(({ n: m, g }) => g.classList.toggle("lit", m === n || edges.some(e =>
+    (e.from === n.id && e.to === m.id) || (e.to === n.id && e.from === m.id))));
+  edgeEls.forEach(({ e, line }) => line.classList.toggle("lit", e.from === n.id || e.to === n.id));
+}
+function clearHighlight() {
+  if (selected) { highlight(selected); return; }
+  svg.classList.remove("hl");
+  nodeEls.forEach(({ g }) => g.classList.remove("lit"));
+  edgeEls.forEach(({ line }) => line.classList.remove("lit"));
+}
+function select(n) {
+  selected = n;
+  nodeEls.forEach(({ n: m, g }) => g.classList.toggle("sel", m === n));
+  highlight(n);
+  showDetails(n);
+}
+function clearSelection() {
+  selected = null;
+  nodeEls.forEach(({ g }) => g.classList.remove("sel"));
+  clearHighlight();
+  defaultSide();
+}
+function centerOn(n) {
+  const b = svg.getBoundingClientRect();
+  view.tx = b.width / 2 - n.x * view.k;
+  view.ty = b.height / 2 - n.y * view.k;
+  applyView();
+}
+
+nodeEls.forEach(({ n, g }) => {
+  g.addEventListener("mouseenter", () => { if (!selected) { highlight(n); showDetails(n); } });
+  g.addEventListener("mouseleave", () => { if (!selected) { clearHighlight(); defaultSide(); } });
+  g.addEventListener("focus", () => { highlight(n); showDetails(n); });
+  g.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(n); centerOn(n); }
+    if (ev.key === "Escape") clearSelection();
+  });
+});
+defaultSide();
+
+/* ---------- cluster filter chips ---------- */
+const chips = document.getElementById("chips");
+const off = new Set();
+clusterKeys.forEach(k => {
+  const b = document.createElement("button");
+  b.className = "chip";
+  b.setAttribute("aria-pressed", "true");
+  b.innerHTML = `<span class="dot" style="--c:${CLUSTERS[k].color}"></span>${CLUSTERS[k].name.split(" (")[0]}`;
+  b.addEventListener("click", () => {
+    if (off.has(k)) off.delete(k); else off.add(k);
+    b.setAttribute("aria-pressed", String(!off.has(k)));
+    applyFilter();
+  });
+  chips.append(b);
+});
+function applyFilter() {
+  nodeEls.forEach(({ n, g }) => g.classList.toggle("dimmed", off.has(n.cluster)));
+  edgeEls.forEach(({ e, line }) =>
+    line.classList.toggle("dimmed", off.has(e.s.cluster) || off.has(e.t.cluster)));
+}
+
+/* ---------- search ---------- */
+const search = document.getElementById("search");
+search.addEventListener("keydown", ev => {
+  if (ev.key !== "Enter") return;
+  const q = search.value.trim().toLowerCase();
+  if (!q) return;
+  const hit = nodes.find(n => n.id.toLowerCase().includes(q));
+  if (hit) { select(hit); centerOn(hit); }
+});
+
+/* ---------- tables ---------- */
+const clusterRows = clusterKeys.map(k => {
+  const ns = nodes.filter(n => n.cluster === k);
+  return {
+    k,
+    name: CLUSTERS[k].name,
+    count: ns.length,
+    loc: ns.reduce((s, n) => s + n.loc, 0),
+    tested: ns.filter(n => n.cluster === "tests" || n.testedBy > 0).length,
+  };
+}).sort((a, b) => b.loc - a.loc);
+
+document.getElementById("clusterTable").innerHTML = `
+  <tr><th>Nhóm</th><th class="num">Node</th><th class="num">Dòng code</th><th class="num">Có unit test</th></tr>
+  ${clusterRows.map(r => `<tr>
+    <td><span class="tag" style="border-color:${CLUSTERS[r.k].color}">${r.name}</span></td>
+    <td class="num">${r.count}</td>
+    <td class="num">${fmt(r.loc)}</td>
+    <td class="num">${r.k === "tests" ? "—" : r.tested + " / " + r.count}</td>
+  </tr>`).join("")}`;
+
+const hubs = [...nodes].filter(n => n.cluster !== "tests").sort((a, b) => b.deg - a.deg).slice(0, 14);
+document.getElementById("hubTable").innerHTML = `
+  <tr><th>Module</th><th>Nhóm</th><th class="num">Kết nối</th><th class="num">Dòng</th><th class="num">Fan-in</th><th class="num">Fan-out</th></tr>
+  ${hubs.map(n => {
+    const { ins, outs } = neighborsOf(n);
+    return `<tr><td style="font-family:var(--font-mono,monospace);font-size:10.5px">${n.label}</td>
+      <td>${CLUSTERS[n.cluster].name.split(" (")[0]}</td>
+      <td class="num">${n.deg}</td><td class="num">${fmt(n.loc)}</td>
+      <td class="num">${ins.length}</td><td class="num">${outs.length}</td></tr>`;
+  }).join("")}`;
+</script>
+</body>
+</html>

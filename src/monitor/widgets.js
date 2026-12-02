@@ -56,6 +56,30 @@ export function toggleWidget(id) {
   buildWidgetMenu();
 }
 
+/* The whole right column is ONE section (the deck) with a single collapse/expand
+   control; per-widget visibility stays in the WIDGETS menu. State: wm_deck_collapsed. */
+const DECK_KEY = "wm_deck_collapsed";
+
+export function initDeck() {
+  const deck = $("deck"), head = $("deckHead"), toggle = $("deckToggle");
+  if (!deck || !head) return;
+  const set = collapsed => {
+    deck.classList.toggle("collapsed", collapsed);
+    head.setAttribute("aria-expanded", String(!collapsed));
+    if (toggle) toggle.textContent = collapsed ? "\u25B8" : "\u25BE";
+  };
+  set(localStorage.getItem(DECK_KEY) === "1");
+  const flip = () => {
+    const collapsed = !deck.classList.contains("collapsed");
+    localStorage.setItem(DECK_KEY, collapsed ? "1" : "0");
+    set(collapsed);
+  };
+  head.addEventListener("click", flip);
+  head.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); }
+  });
+}
+
 export function buildWidgetMenu() {
   const menu = $("widgetsMenu");
   if (!menu) return;

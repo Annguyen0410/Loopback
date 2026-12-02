@@ -13,7 +13,7 @@ import { setDayNight } from "./daynight.js";
 
 // Default visibility. Layers with no free real source (naval, cyber, disease,
 // GPS jamming) were removed rather than shown as simulated data.
-const DEFAULTS = { quakes: 1, military: 0, wildfire: 1, weatherEvents: 1, satellites: 0, cables: 0, ports: 1, airq: 1, conflict: 0, chokepoints: 0, dayNight: 1, datacenters: 0, nuclear: 0, bases: 0, spaceports: 0, eventHeat: 0 };
+const DEFAULTS = { quakes: 1, military: 0, wildfire: 1, weatherEvents: 1, nwsAlerts: 1, aurora: 1, satellites: 0, cables: 0, ports: 1, airq: 1, conflict: 0, chokepoints: 0, dayNight: 1, datacenters: 0, nuclear: 0, bases: 0, spaceports: 0, eventHeat: 0, cityLights: 1, cities: 1, cyclones: 1 };
 
 // Human labels used by the command palette + toggles.
 export const LAYER_META = [
@@ -21,6 +21,11 @@ export const LAYER_META = [
   { id: "military", label: "Aircraft (ADS-B, paused — source licence)" },
   { id: "wildfire", label: "Natural hazards" },
   { id: "weatherEvents", label: "Storms" },
+  { id: "nwsAlerts", label: "Severe weather alerts (US/NWS)" },
+  { id: "aurora", label: "Aurora forecast (SWPC)" },
+  { id: "cityLights", label: "City lights (NASA night)" },
+  { id: "cities", label: "Major cities (world)" },
+  { id: "cyclones", label: "Tropical cyclones (NHC+GDACS)" },
   { id: "satellites", label: "Satellites & ISS" },
   { id: "cables", label: "Submarine cables" },
   { id: "ports", label: "Ports" },

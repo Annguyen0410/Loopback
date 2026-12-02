@@ -270,7 +270,7 @@ export interface LogsTail {
 
 // ── Notifications ────────────────────────────────────────────
 
-export type NotificationType = 'usertesting' | 'usercrowd' | 'leetcode' | 'watcher' | 'checkin' | 'success' | 'error'
+export type NotificationType = 'usertesting' | 'usercrowd' | 'leetcode' | 'watcher' | 'checkin' | 'pomodoro' | 'success' | 'error'
 
 export interface NotificationItem {
   id: string
@@ -428,6 +428,16 @@ export interface RoutineExtra {
 }
 
 // ── LeetCode ─────────────────────────────────────────────────
+
+// ── Pomodoro ─────────────────────────────────────────────────
+
+export interface PomodoroStatus {
+  phase: 'work' | 'short' | 'long'
+  running: boolean
+  remainingMs: number
+  endsAt: number | null
+  completedWork: number
+}
 
 export interface LeetCodeDaily {
   date: string
@@ -623,6 +633,13 @@ export interface TabClickerStatus {
   clicks: number
   tabTitle?: string
   error?: string
+}
+
+/** PNG of the tab's viewport; width/height are CSS pixels (click space). */
+export interface TabClickerScreenshot {
+  imageDataUrl: string
+  width: number
+  height: number
 }
 
 // ── App info ─────────────────────────────────────────────────

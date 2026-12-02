@@ -63,6 +63,10 @@ function buildFileEl(file, msg) {
     const img = document.createElement("img");
     img.src = url;
     img.alt = file.name;
+    /* Off-screen attachments must not pay decode/draw cost: a long history of
+       screenshots is the single biggest renderer memory item in the chat. */
+    img.loading = "lazy";
+    img.decoding = "async";
     // Lightbox: open full-size in-app instead of external program
     img.onclick = e => { e.stopPropagation(); openLightbox(url, file.name); };
     imgWrap.append(img);
@@ -70,6 +74,7 @@ function buildFileEl(file, msg) {
   } else if (file.category === "video") {
     const v = document.createElement("video");
     v.src = url; v.controls = true;
+    v.preload = "metadata"; // never decode a video nobody scrolled to
     v.style.maxWidth = "320px"; v.style.borderRadius = "12px";
     wrap.append(v);
   } else if (file.category === "audio") {
@@ -253,6 +258,61 @@ export function render(scroll) {
 
 /* Two adjacent messages belong to the same visual "cluster" when neither
    is deleted, neither carries files, and they landed close in time. */
+/* Append one new message at the tail without rebuilding the list. Sending a
+   note used to be O(history): `render()` wiped #messages and re-created every
+   bubble (and re-decoded every image) just to add one row — the single most
+   expensive thing the chat did per keystroke-enter. The tail case needs one
+   row, at most one day divider, and one reclassification of the previous row.
+   Anything that is not a plain tail append falls back to full render(). */
+function appendMessage(msg) {
+  const msgs = $("messages");
+  if (!msgs) return;
+  const chat = getActiveChat();
+  const list = chat ? messagesFor(chat.id) : [];
+  if (!list.length || list[list.length - 1].id !== msg.id || msg.chatId !== (chat && chat.id)) {
+    render(true);
+    return;
+  }
+  const empty = $("emptyState") || emptyStateEl;
+  if (empty) { emptyStateEl = empty; empty.hidden = true; }
+
+  // New day? A divider only when the date changed since the last one on screen.
+  const d = fmtDate(msg.createdAt);
+  const dividers = msgs.querySelectorAll(".day-divider");
+  const lastDivider = dividers.length ? dividers[dividers.length - 1].textContent : null;
+  if (d !== lastDivider) {
+    const div = document.createElement("div");
+    div.className = "day-divider";
+    div.textContent = d;
+    msgs.append(div);
+  }
+
+  // Same clustering rule as render(): same day, close in time, no attachments.
+  const prev = list.length > 1 ? list[list.length - 2] : null;
+  const clusterBack = !!prev && fmtDate(prev.createdAt) === d && clustered(prev, msg);
+  msgs.append(buildMsg(msg, hooks, clusterBack ? "group-bot" : ""));
+
+  /* The previous row was the tail (no forward cluster) and now has one: it
+     moves up exactly one step in the group ladder, mirroring render(). */
+  if (clusterBack && prev) {
+    const prevRow = Array.from(msgs.querySelectorAll(".msg-row"))
+      .find(r => r.dataset.id === prev.id);
+    if (prevRow) {
+      if (prevRow.classList.contains("group-bot")) {
+        prevRow.classList.remove("group-bot");
+        prevRow.classList.add("group-mid");
+      } else if (!prevRow.classList.contains("group-mid")) {
+        prevRow.classList.add("group-top");
+      }
+    }
+  }
+
+  msgs.scrollTop = msgs.scrollHeight;
+  updatePinned();
+  updateMeta();
+  renderConvList();
+}
+
 function clustered(a, b) {
   if (!a || !b) return false;
   if (a.deleted || b.deleted) return false;
@@ -292,15 +352,16 @@ export async function addMessage(text, files) {
   if (!clean && (!files || !files.length)) return;
   const chat = getActiveChat();
   if (!chat) return;
-  state.messages.push({
+  const msg = {
     id: uid(), chatId: chat.id, text: clean, files: files || [],
     createdAt: Date.now(), read: true, reactions: {}, pinned: false, edited: false
-  });
+  };
+  state.messages.push(msg);
   const input = $("messageInput");
   if (input) { input.value = ""; input.style.height = "auto"; }
   const sendBtn = $("btnSend");
   if (sendBtn) sendBtn.classList.add("empty");
-  render(true);
+  appendMessage(msg);
   await save();
   try { window.api.notify({ title: chat.name, body: clean || "File sent" }); } catch {}
 }

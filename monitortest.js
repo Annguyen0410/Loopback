@@ -273,7 +273,9 @@ app.whenReady().then(async () => {
     const { FEED_CADENCE } = require("./src/main/monitor-scheduler.js");
     ok(/createMonitorScheduler/.test(mainSrc), "main runs the single-owner scheduler", null);
     ok(FEED_CADENCE.news >= 5 * 60 * 1000, "news cadence is minutes, not 30 s", FEED_CADENCE.news);
-    ok(FEED_CADENCE.quakes >= 2 * 60 * 1000, "quakes cadence is not 20 s", FEED_CADENCE.quakes);
+    /* The floor is 60 s: the real-time lane for quakes (USGS rebuilds about once a minute) — never again the
+       20 s hammering this check was written for. */
+    ok(FEED_CADENCE.quakes >= 60 * 1000, "quakes cadence is not 20 s (real-time floor is 60 s)", FEED_CADENCE.quakes);
     ok(FEED_CADENCE.indices >= 2 * 60 * 1000, "indices cadence is not 30 s", FEED_CADENCE.indices);
     ok(!/setInterval\(fetchNews/.test(newsSrc), "the page does not poll news as well", null);
     ok(!/setInterval\(fetchMarkets/.test(marketsSrc), "the page does not poll indices as well", null);
@@ -281,6 +283,46 @@ app.whenReady().then(async () => {
     ok(!/pushMonitor\("refresh"/.test(mainSrc), "no duplicate refresh signals from main", null);
     ok(/gamma-api\.polymarket\.com/.test(fs.readFileSync(path.join(__dirname, "src", "main", "monitor-proxy.js"), "utf8")),
       "proxy allowlist has polymarket host", null);
+  });
+
+  /* 8b — the NWS severe-weather lane: one free keyless source, wired end to end. */
+  test("NWS alerts feed is wired end to end", async () => {
+    const fs = require("fs");
+    const pageMain = fs.readFileSync(path.join(__dirname, "src", "monitor", "main.js"), "utf8");
+    const proxySrc = fs.readFileSync(path.join(__dirname, "src", "main", "monitor-proxy.js"), "utf8");
+    const html = fs.readFileSync(path.join(__dirname, "monitor.html"), "utf8");
+    ok(/api\.weather\.gov/.test(proxySrc), "api.weather.gov is in the proxy allowlist", null);
+    ok(/setInterval\(fetchNwsAlerts, 60 \* 1000\)/.test(pageMain), "NWS alerts poll every 60 s", null);
+    ok(/connect-src[^>]*api\.weather\.gov/.test(html), "monitor CSP allows api.weather.gov", null);
+    ok(/id="nwsList"/.test(html) && /data-layer="nwsAlerts"/.test(html), "NWS panel and layer toggle exist", null);
+  });
+
+  /* 8b — the world-feature pack: city lights, cities, lunar, weather search,
+     cyclones, stocks and the tsunami upgrade all wired end to end. */
+  test("world feature pack is wired end to end", async () => {
+    const fs = require("fs");
+    const rd = p => fs.readFileSync(path.join(__dirname, ...p.split("/")), "utf8");
+    const pageMain = rd("src/monitor/main.js");
+    const proxySrc = rd("src/main/monitor-proxy.js");
+    const html = rd("monitor.html");
+
+    ok(/VIIRS_CityLights/.test(rd("src/monitor/city-lights.js")) && /data-layer="cityLights"/.test(html),
+      "NASA city-lights tiles + toggle exist", null);
+    ok(/data-layer="cities"/.test(html) && /city-data\.mjs/.test(rd("src/monitor/map-layers.js")),
+      "world cities layer wired", null);
+    ok(/initLunar\(\)/.test(pageMain) && /id="lunarPanel"/.test(html) && /solarToLunar/.test(rd("src/monitor/lunar.js")),
+      "lunar calendar (âm lịch) panel wired", null);
+    ok(/geocoding-api\.open-meteo\.com/.test(proxySrc), "geocoding host is proxied", null);
+    ok(/connect-src[^>]*geocoding-api\.open-meteo\.com/.test(html), "CSP allows geocoding host", null);
+    ok(/initWeatherSearch\(\)/.test(pageMain) && /id="wxSearch"/.test(html) && /id="wxForecast"/.test(html),
+      "weather-anywhere panel wired", null);
+    ok(/www\.nhc\.noaa\.gov/.test(proxySrc) && /connect-src[^>]*www\.nhc\.noaa\.gov/.test(html),
+      "NHC storm feed is proxied and allowed by CSP", null);
+    ok(/initCyclones\(\)/.test(pageMain) && /id="stormList"/.test(html) && /data-layer="cyclones"/.test(html),
+      "cyclone panel + layer wired", null);
+    ok(/initStocks\(\)/.test(pageMain) && /id="stockList"/.test(html) && /query1\.finance\.yahoo\.com/.test(proxySrc) && /connect-src[^>]*query1\.finance\.yahoo\.com/.test(html),
+      "stocks panel wired to the yahoo spark batch", null);
+    ok(/tsunami/.test(rd("src/monitor/nws-alert-model.mjs")), "tsunami flag exists in the NWS model", null);
   });
 
   /* 9 — normalized event timeline + search + country brief + watch + trends. */
@@ -456,6 +498,120 @@ app.whenReady().then(async () => {
     ok(/CACHED/.test(r.signals) && /CACHED/.test(r.ticker), "restored headlines are labelled CACHED in both places", { signals: r.signals.slice(0, 80), ticker: r.ticker.slice(0, 80) });
     ok(/CACHED/.test(r.badgeText) && /cached/.test(r.badgeClass) && /earlier session/.test(r.badgeTitle),
       "the header says CACHED instead of a hard-coded LIVE", r);
+  });
+
+  /* v1.9.15: one collapsible status deck + city lights that never cover country labels
+     and never swallow map clicks (a map click must still open the region info). */
+  test("status deck collapses as one section and city lights stay click-through", async () => {
+    const fs = require("fs");
+    const rd = p => fs.readFileSync(path.join(__dirname, ...p.split("/")), "utf8");
+    const html = rd("monitor.html");
+    const css = rd("monitor.css");
+
+    ok(/id="deck"/.test(html) && /id="deckHead"/.test(html) && /id="deckBody"/.test(html),
+      "the right-column widgets live inside one deck section", null);
+    ok(/wm_deck_collapsed/.test(rd("src/monitor/widgets.js")) && /\.deck\.collapsed \.deck-body/.test(css),
+      "the deck collapses/expand with its state persisted", null);
+    ok(!/<button class="widget-toggle" title="Toggle" data-target="sitrepPanel"/.test(html),
+      "the merged widgets no longer carry their own toggle buttons", null);
+    ok(/\.city-lights-layer\s*\{[^}]*mix-blend-mode:\s*screen/.test(css) && /\.city-lights-layer\s*\{[^}]*pointer-events:\s*none/.test(css),
+      "city lights blend over the base map and never eat clicks", null);
+    ok(/zIndex:\s*2/.test(rd("src/monitor/city-lights.js")) && /zIndex:\s*3/.test(rd("src/monitor/map-engine.js")),
+      "country borders/labels stack above the city-lights tiles", null);
+    ok(/leaflet-marker-icon, path\.leaflet-interactive/.test(rd("src/monitor/map-engine.js")) &&
+       /leaflet-marker-icon, path\.leaflet-interactive/.test(rd("src/monitor/location-brief.js")),
+      "both map-click handlers defer to the clicked feature", null);
+
+    // behaviour: a click ON a map feature keeps the region modal closed (feature info wins)
+    const feat = await j(`(() => {
+      const map = document.getElementById("map");
+      const fake = document.createElement("div");
+      fake.className = "leaflet-marker-icon";
+      fake.style.cssText = "position:fixed;left:50%;top:62%;width:20px;height:20px;z-index:900";
+      map.appendChild(fake);
+      const r = fake.getBoundingClientRect();
+      fake.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5, view: window }));
+      const reachedMap = map.contains(document.elementFromPoint(r.left + 5, r.top + 5));
+      return { dispatched: true, reachedMap };
+    })()`);
+    await new Promise(r => setTimeout(r, 250));
+    const featModal = await j(`getComputedStyle(document.getElementById("riskModal")).display`);
+    ok(feat.dispatched && featModal === "none",
+      "a click on a map feature keeps the region modal closed (feature info wins)", { feat, featModal });
+
+    // behaviour: the deck flips closed/open as a single section
+    const deck = await j(`(() => {
+      const head = document.getElementById("deckHead");
+      head.click();
+      const closed = document.getElementById("deck").classList.contains("collapsed")
+        && getComputedStyle(document.getElementById("deckBody")).display === "none"
+        && head.getAttribute("aria-expanded") === "false";
+      head.click();
+      const open = !document.getElementById("deck").classList.contains("collapsed")
+        && getComputedStyle(document.getElementById("deckBody")).display !== "none"
+        && head.getAttribute("aria-expanded") === "true";
+      return { closed, open, persisted: localStorage.getItem("wm_deck_collapsed") };
+    })()`);
+    ok(deck.closed && deck.open && deck.persisted === "0",
+      "one click collapses the whole deck, the next expands it", deck);
+
+    // behaviour: clicking the map still opens the region info (risk modal)
+    const hit = await j(`(() => {
+      const map = document.getElementById("map");
+      const r = map.getBoundingClientRect();
+      for (let fy = 0.30; fy <= 0.85; fy += 0.06) {
+        for (let fx = 0.25; fx <= 0.90; fx += 0.07) {
+          const x = r.left + r.width * fx, y = r.top + r.height * fy;
+          const el = document.elementFromPoint(x, y);
+          if (!el || !map.contains(el)) continue;                     // floating widgets must not count
+          if (el.closest(".leaflet-marker-icon, path.leaflet-interactive, .leaflet-popup, .leaflet-tooltip, a, button")) continue;
+          el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window }));
+          return { tag: el.tagName + "." + String(el.className).slice(0, 40) };
+        }
+      }
+      return { tag: "none" };
+    })()`);
+    await new Promise(r => setTimeout(r, 250));
+    const region = await j(`({
+      modal: getComputedStyle(document.getElementById("riskModal")).display,
+      title: (document.getElementById("riskModalTitle") || {}).textContent || ""
+    })`);
+    ok(region.modal === "flex" && region.title.trim().length > 0,
+      "a map click still shows the region info", { hit, region });
+  });
+
+  /* v1.9.16: the news round must have a real budget (39 RSS sources cannot fit in the 25 s default), one
+     hung source must not eat the round, and the sidebar/ticker must never claim "unreachable" while
+     loading or "Loading…" while the owner says the feed is down. */
+  test("news rounds get a real budget and the panels stay honest", async () => {
+    const fs = require("fs");
+    const rd = p => fs.readFileSync(path.join(__dirname, ...p.split("/")), "utf8");
+    ok(/timeoutMs:\s*\{\s*news:/.test(rd("main.js")),
+      "the news cycle has its own deadline instead of the 25 s single-URL default", null);
+    ok(/AbortSignal\.any\(\[signal, AbortSignal\.timeout/.test(rd("main.js")),
+      "one hung RSS source cannot eat the round", null);
+    ok(/noteNewsFeedDown/.test(rd("src/monitor/main.js")) && /export function noteNewsFeedDown/.test(rd("src/monitor/news.js")),
+      "TOP SIGNALS admits the news feed is down instead of loading forever", null);
+    ok(/rate limited — backing off/.test(rd("src/monitor/geopolitics.js")),
+      "a 429 is reported as rate limiting, not as an outage", null);
+    ok(/pollRetry\(fetchGDACS/.test(rd("src/monitor/main.js")) && /20 \* 1000/.test(rd("src/monitor/main.js")),
+      "a failed panel poll retries in seconds, not in five minutes", null);
+    ok(/getElementsByTagName/.test(rd("src/monitor/news.js")),
+      "a namespaced dc:date is matched by tag name — querySelector(\"dc:date\") throws and killed every round", null);
+
+    // behaviour: a real-shaped round survives a dateless item and a dc-namespaced date
+    const survive = await j(`(async () => {
+      const news = await import("./src/monitor/news.js?fresh=" + Date.now());
+      const xml = '<rss version="2.0"><channel>' +
+        '<item><title>No date story</title><link>https://example.com/nd</link></item>' +
+        '<item><title>DC dated</title><link>https://example.com/dc</link><dc:date>2026-12-01T10:00:00Z</dc:date></item>' +
+        '</channel></rss>';
+      news.applyLiveNews([{ name: "T", url: "https://example.com/rss", text: xml }]);
+      return { headlines: news.getHeadlines().length,
+               text: (document.getElementById("topSignals") || {}).textContent.slice(0, 80) };
+    })()`);
+    ok(survive.headlines === 2 && /No date story/.test(survive.text),
+      "a round survives a dateless item and a dc-namespaced date", survive);
   });
 
   /* run everything sequentially */

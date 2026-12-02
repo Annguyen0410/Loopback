@@ -68,7 +68,10 @@ test('over ten simulated minutes each feed is fetched once per cadence — and n
   assert.equal(counts.indices, 1 + Math.floor(600000 / FEED_CADENCE.indices));
   assert.equal(sends.length, counts.news + counts.quakes + counts.indices);
   assert.ok(counts.news <= 3, 'three news cycles in ten minutes, not twenty: ' + counts.news);
-  assert.ok(counts.quakes <= 6, 'quakes follow their two-minute cadence: ' + counts.quakes);
+  /* The quake lane is real-time now (USGS rebuilds about once a minute): 11
+     cycles in ten minutes, still exactly one timer and one request per cycle. */
+  assert.ok(counts.quakes <= 1 + Math.floor(600000 / FEED_CADENCE.quakes),
+    'quakes follow their one-minute cadence: ' + counts.quakes);
   scheduler.stop();
 });
 
@@ -190,6 +193,55 @@ test('a hanging loader is aborted at the deadline and reported as a timeout', as
   const last = statuses.pop();
   assert.equal(last.status, 'OFFLINE');
   assert.equal(last.lastErr, 'timeout');
+  scheduler.stop();
+});
+
+test('a per-feed timeout overrides the single-URL default', async () => {
+  const clock = makeClock();
+  const statuses = [];
+  const scheduler = createMonitorScheduler({
+    cadence: { news: 1000, quakes: 1000, indices: 1000 },
+    timeoutMs: { news: 300 },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    now: clock.now,
+    loaders: {
+      news: ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))),
+      quakes: async () => ({ ok: true }),
+      indices: async () => ({ ok: true })
+    },
+    send: () => {},
+    status: u => { if (u.feed === 'news') statuses.push(u); }
+  });
+  scheduler.start();
+  await clock.advance(400); // far under the 25 s default — only the map entry can have fired
+  const last = statuses.pop();
+  assert.equal(last.lastErr, 'timeout');
+  scheduler.stop();
+});
+
+test('a round that resolves after its deadline is partial data, not garbage to discard', async () => {
+  const clock = makeClock();
+  const sent = [];
+  const scheduler = createMonitorScheduler({
+    cadence: { news: 1000, quakes: 1000, indices: 1000 },
+    timeoutMs: 100,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    now: clock.now,
+    loaders: {
+      // ignores its abort and resolves late with real data — exactly what a partial news round is
+      news: () => new Promise(resolve => clock.setTimer(() => resolve([{ name: 'a', text: '<rss/>' }]), 300)),
+      quakes: async () => ({ ok: true }),
+      indices: async () => ({ ok: true })
+    },
+    send: (name, data) => { if (name === 'news') sent.push(data); },
+    status: () => {}
+  });
+  scheduler.start();
+  await clock.advance(500);
+  assert.equal(sent.length, 1, 'the late round was still sent');
+  assert.equal(sent[0][0].name, 'a');
   scheduler.stop();
 });
 

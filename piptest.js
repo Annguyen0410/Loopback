@@ -77,6 +77,20 @@ app.whenReady().then(async () => {
       openReady === true && opened === false && openBounds.width > 400 && openBounds.height > 350,
       { collapsed: opened, bounds: openBounds });
 
+    /* Lazy chat DOM contract: the bubble window pays for the message list only
+       while it is on screen. Sending a note through the real composer proves
+       the expanded window renders it. */
+    await pip.webContents.executeJavaScript(`(function(){
+      const input = document.getElementById('messageInput');
+      input.value = 'lazy-dom probe';
+      document.getElementById('btnSend').click();
+      return true;
+    })()`);
+    await wait(600);
+    const expandedDom = await pip.webContents.executeJavaScript(
+      "({ bubbles: (document.getElementById('messages')||{children:[]}).children.length })");
+    check("the expanded chat renders its message list", expandedDom.bubbles > 0, expandedDom);
+
     /* The bubble is a frameless TRANSPARENT always-on-top window. On Windows,
        applying content protection to a window like that paints it as an
        opaque BLACK rectangle instead of hiding it from the capture
@@ -108,6 +122,9 @@ app.whenReady().then(async () => {
     check("collapse keeps the tiny bubble window",
       collapsed === true && cb0.width > 20 && cb0.width <= 60 && cb0.height > 100 && cb0.height < 300,
       { collapsed, bounds: cb0 });
+    const collapsedDom = await pip.webContents.executeJavaScript(
+      "({ bubbles: (document.getElementById('messages')||{children:[]}).children.length })");
+    check("the collapsed bubble releases the chat DOM until the next expand", collapsedDom.bubbles === 0, collapsedDom);
     const pipScale = 1; // keep the drag math deterministic
     fs.writeFileSync(settingsFile(), JSON.stringify({ pipScale }), "utf8");
     ipcMain.emit("pip:resize");
@@ -220,7 +237,7 @@ app.whenReady().then(async () => {
     backdrop.showInactive();
     pip.setPosition(bx, by);
     await wait(600);
-    const shotsBefore = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter(f => f.endsWith(".png")) : [];
+    const shotsBefore = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter(f => /\.(png|jpg)$/.test(f)) : [];
     const shotCall2 = pip.webContents.executeJavaScript(`window.api.capture.startShot()`);
     let overlay2 = null;
     for (let i = 0; i < 40 && !overlay2; i++) { await wait(150); overlay2 = shotOverlay(); }
@@ -236,7 +253,7 @@ app.whenReady().then(async () => {
       let file = null;
       for (let i = 0; i < 30 && !file; i++) {
         await wait(150);
-        const names = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter(f => f.endsWith(".png") && !shotsBefore.includes(f)) : [];
+        const names = fs.existsSync(shotDir) ? fs.readdirSync(shotDir).filter(f => /\.(png|jpg)$/.test(f) && !shotsBefore.includes(f)) : [];
         if (names.length) file = path.join(shotDir, names[0]);
       }
       let magenta = 0, total = 0;

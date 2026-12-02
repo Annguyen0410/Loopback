@@ -320,6 +320,16 @@
     "presetProviderHint": "Nhà cung cấp trong preset: {{provider}}",
     "writeOpencodeDone": "Đã ghi nhà cung cấp vào cấu hình OpenCode: {{path}} — khởi động lại OpenCode để nhận"
   },
+  "pomodoro": {
+    "title": "Bộ đếm tập trung Pomodoro",
+    "phase": { "work": "Tập trung", "short": "Nghỉ ngắn", "long": "Nghỉ dài" },
+    "completed": "{{count}} phiên đã xong",
+    "start": "Bắt đầu",
+    "resume": "Tiếp tục",
+    "pause": "Tạm dừng",
+    "skip": "Bỏ qua",
+    "reset": "Đặt lại"
+  },
   "leetcode": {
     "title": "Theo dõi LeetCode hằng ngày",
     "subtitle": "Kiểm tra bài tập hằng ngày, thông báo và mở sẵn trong trình duyệt",
@@ -443,15 +453,23 @@
   },
   "tabclick": {
     "title": "Auto click theo tab (chạy nền)",
-    "hint": "Click tab A trong khi bạn vẫn dùng tab B trong cùng cửa sổ. Chạy qua DevTools protocol nên click chỉ vào tab A, không bao giờ bắn sang tab đang dùng. Mở browser debug (Opera GX / Chrome / Edge) với profile riêng, đăng nhập một lần rồi chọn tab.",
+    "hint": "Click tab A trong khi bạn vẫn dùng tab B trong cùng cửa sổ. Chạy qua DevTools protocol nên click chỉ vào tab A, không bao giờ bắn sang tab đang dùng. Mở browser debug (Opera GX / Chrome / Edge) với profile riêng, đăng nhập một lần rồi chọn tab — có thể chọn điểm ngay trên ảnh chụp tab, không cần đưa tab A ra trước.",
     "endpoint": "Cổng debug (CDP)",
+    "endpointHint": "Đây là cổng debug trên máy, không phải địa chỉ web. Dán địa chỉ trang vào thanh địa chỉ của browser debug rồi bấm ↻ Làm mới.",
+    "refresh": "Làm mới",
+    "pagePasted": "Ô này dành cho cổng debug, không phải địa chỉ web — nhưng trang này có thể mở ngay trong browser debug.",
+    "openPage": "Mở trong browser debug",
+    "pageOpened": "Đã mở {{url}} — chọn nó ở Tab đích (A) rồi chọn điểm click.",
     "launch": "Mở browser debug",
     "connect": "Kết nối & liệt kê tab",
     "tab": "Tab đích (A)",
     "noTabs": "Chưa thấy tab nào — mở trang cần click rồi kết nối lại",
     "chooseTab": "Hãy kết nối và chọn tab trước",
     "launched": "Đã mở {{browser}} với cổng debug. Đăng nhập, mở tab rồi bấm kết nối.",
-    "pick": "Chọn điểm click trong tab A",
+    "pick": "Click trong tab A",
+    "pickShot": "Chọn từ ảnh chụp tab",
+    "shotHint": "Click đúng điểm cần auto click trên ảnh chụp tab A. Tab có thể ở nền — chỉ cần cửa sổ browser đang mở (không thu nhỏ).",
+    "shotFailed": "Không chụp được tab A — hãy để cửa sổ browser mở (không thu nhỏ) rồi thử lại.",
     "pickWaiting": "Chuyển sang \"{{title}}\" và click đúng điểm cần auto click (click này bị chặn, không kích hoạt trang).",
     "pointPicked": "Đã chọn điểm ({{x}}, {{y}}) trong tab.",
     "pickTimeout": "Hết thời gian chờ click — thử lại nhé.",
@@ -461,7 +479,7 @@
     "clicks": "click",
     "interval": "Khoảng cách (ms)",
     "clicksPerTick": "Số click mỗi nhịp",
-    "backgroundHint": "Giờ bạn chuyển sang tab B dùng bình thường — click vẫn ở tab A. App giữ cho tab đó luôn focused/active để không bị throttle khi chạy nền. Đóng browser debug khi xong; cổng debug chỉ mở trên máy này."
+    "backgroundHint": "Chuyển sang tab khác, cửa sổ khác hay app khác — click vẫn chỉ vào tab A, kể cả khi tab đó đang bị ẩn. Bấm Dừng chỉ dừng click; tab và login vẫn còn nguyên nên bấm Bắt đầu là chạy tiếp ngay. Xong việc thì tự đóng browser debug; cổng debug chỉ mở trên máy này."
   },
   "promptforge": {
     "title": "PromptForge",

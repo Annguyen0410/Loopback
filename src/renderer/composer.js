@@ -7,6 +7,7 @@ import { $ } from "./dom.js";
 import { addMessage } from "./messages.js";
 import { openCanvas } from "./canvas.js";
 import { toast } from "./toast.js";
+import { isRemindSlash, tryRemindSlash } from "./reminders.js";
 
 function hideAttachPopover() {
   const p = $("attachPopover");
@@ -41,6 +42,10 @@ export function initComposer() {
       await addMessage("👍", []);
       return;
     }
+    const val = messageInput ? messageInput.value.trim() : "";
+    if (isRemindSlash(val)) {
+      if (await tryRemindSlash(val)) { messageInput.value = ""; autosize(); return; }
+    }
     await addMessage(messageInput ? messageInput.value : "", []);
   });
 
@@ -50,6 +55,9 @@ export function initComposer() {
         e.preventDefault();
         const val = messageInput.value.trim();
         if (val === "/world") { messageInput.value = ""; autosize(); window.api.openMonitor(); return; }
+        if (isRemindSlash(val)) {
+          if (await tryRemindSlash(val)) { messageInput.value = ""; autosize(); return; }
+        }
         await addMessage(messageInput.value, []);
       }
     });

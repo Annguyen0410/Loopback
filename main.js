@@ -8,6 +8,7 @@ const { Readable } = require("stream");
 const portableJanitor = require("./src/main/portable-janitor.js");
 const atomic = require("./src/main/atomic-write.js");
 const store = require("./src/main/store.js");
+const reminders = require("./src/main/reminders.js");
 const storeMigrations = require("./src/main/store-migrations.js");
 const { installIpcGuard, pageRole, roleForUrl, permissionAllowed } = require("./src/main/ipc-policy.js");
 const { externalUrl, isAppPage } = require("./src/main/security.js");
@@ -248,6 +249,11 @@ function loadCfg() {
 }
 function saveCfg(d) {
   atomic.writeFileAtomicSync(SETTINGS(), JSON.stringify(d));
+}
+
+/** Screenshot format from settings: "jpg" (compact, default) or "png" (lossless). */
+function captureFormatPref() {
+  try { return loadCfg().captureFormat === "png" ? "png" : "jpg"; } catch { return "jpg"; }
 }
 
 function safeFile(name, dirFn) {
@@ -598,6 +604,85 @@ function registerHandlers() {
       return { ok: false };
     }
   });
+
+  /* ---- Reminders (nhắc việc) -------------------------------------------
+     /remind in the composer becomes a record in reminders.json. The timer lives
+     HERE in the main process so it fires while every window is closed (the tray
+     keeps the app alive) and survives a restart. A fired reminder is a desktop
+     notification AND a chat message, so the history shows what was due. */
+  const REMIND_FILE = () => path.join(app.getPath("userData"), "reminders.json");
+  const reminderTimers = new Map();
+  function scheduleReminders() {
+    for (const t of reminderTimers.values()) clearTimeout(t);
+    reminderTimers.clear();
+    const list = reminders.loadReminders(REMIND_FILE());
+    for (const r of reminders.planable(list)) {
+      reminderTimers.set(r.id, setTimeout(() => fireReminder(r.id), Math.min(r.dueAt - Date.now(), reminders.TIMER_CAP_MS)));
+    }
+  }
+  async function fireReminder(id) {
+    const list = reminders.loadReminders(REMIND_FILE());
+    const rec = list.find(r => r.id === id);
+    if (!rec || rec.firedAt) return;
+    rec.firedAt = Date.now();
+    reminders.saveReminders(REMIND_FILE(), list);
+    try {
+      const n = new Notification({ title: "Loopback reminder", body: rec.text || "(no text)" });
+      n.on("click", () => { try { showChatWindow(); } catch {} });
+      n.show();
+    } catch {}
+    try {
+      const data = storeSnapshot();
+      /* A brand-new profile has no chats yet: fall back to a seeded Notes to Self
+         chat — appendMessage({ chat }) adds it to the document for us. */
+      const chat = data.chats.find(c => c.id === rec.chatId)
+        || data.chats.find(c => c.id === data.activeChatId)
+        || data.chats[0]
+        || { id: crypto.randomUUID(), name: "Notes to Self", pinned: true, createdAt: Date.now() - 3000 };
+      const msg = {
+        id: crypto.randomUUID(), chatId: chat.id, text: "⏰ " + (rec.text || "(no text)"),
+        files: [], createdAt: Date.now(), read: true, reactions: {}, pinned: false, edited: false
+      };
+      const saved = await chatStore.appendMessage(msg, { chat });
+      if (saved.ok) {
+        const snapshot = storeSnapshot();
+        BrowserWindow.getAllWindows().forEach(w => {
+          if (!w.isDestroyed()) w.webContents.send("state:changed", snapshot);
+        });
+      } else {
+        console.warn("[remind] append refused:", saved.error);
+      }
+    } catch (err) {
+      console.warn("[remind] chat message failed:", (err && err.message) || err);
+    }
+    scheduleReminders();
+  }
+
+  ipcMain.handle("reminders:add", (_, payload) => {
+    try {
+      const clean = String((payload && payload.text) || "").trim();
+      const dueAt = reminders.parseDue(payload && payload.spec);
+      if (!clean || !dueAt) return { ok: false, error: "bad-reminder" };
+      const list = reminders.loadReminders(REMIND_FILE());
+      const rec = {
+        id: crypto.randomUUID(), text: clean.slice(0, 300), dueAt, firedAt: null,
+        chatId: String((payload && payload.chatId) || "") || null, createdAt: Date.now()
+      };
+      list.push(rec);
+      reminders.saveReminders(REMIND_FILE(), list);
+      scheduleReminders();
+      return { ok: true, reminder: rec };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
+  ipcMain.handle("reminders:list", () => reminders.loadReminders(REMIND_FILE()));
+  ipcMain.handle("reminders:cancel", (_, id) => {
+    reminders.saveReminders(REMIND_FILE(), reminders.loadReminders(REMIND_FILE()).filter(r => r.id !== id));
+    scheduleReminders();
+    return { ok: true };
+  });
+  scheduleReminders();
 
   ipcMain.handle("file:pick", async (_, filters) => {
     try {
@@ -1365,8 +1450,12 @@ function registerHandlers() {
       }
       const cropped = shotImage.crop({ x: sx, y: sy, width: sw, height: sh });
       ensure();
-      const name = `${shotStamp()}-shot.png`;
-      fs.writeFileSync(path.join(CAPDIR(), name), cropped.toPNG());
+      /* Compact captures (Settings → Screenshots): a screenshot carries no
+         transparency, so JPEG 85 is ~70% smaller than the PNG this used to
+         write. PNG stays one toggle away; existing captures are never touched. */
+      const jpg = captureFormatPref() !== "png";
+      const name = `${shotStamp()}-shot.${jpg ? "jpg" : "png"}`;
+      fs.writeFileSync(path.join(CAPDIR(), name), jpg ? cropped.toJPEG(85) : cropped.toPNG());
       const cropSize = cropped.getSize();
       closeShotPickers(sender);
       /* The review window IS the feedback for a screenshot: preview + Download
@@ -1573,13 +1662,16 @@ function registerHandlers() {
     return await resp.json();
   }
 
-  /* News: one cycle fetches every source at once (bounded to 6 in flight). A source that fails contributes
-     nothing but does not fail the cycle — only a cycle where every source failed is reported as an outage. */
+  /* News: one cycle fetches every source (bounded to 3 in flight, so the shared proxy queue always keeps
+     slots free for the map's own feeds). A source that fails contributes nothing but does not fail the
+     cycle — only a cycle where every source failed is reported as an outage. Each source gets its own 12 s
+     deadline so one hung RSS host cannot eat the round, and whatever arrived before the round's own
+     deadline is a partial round of real headlines, not a failure to throw away. */
   async function loadNews({ signal }) {
-    const parts = await mapLimit(LIVE_NEWS, 6, async s => {
-      if (signal && signal.aborted) return null;
+    const parts = await mapLimit(LIVE_NEWS, 3, async s => {
       try {
-        const text = await liveFetchText(s.url, signal);
+        const per = signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000);
+        const text = await liveFetchText(s.url, per);
         return text ? { name: s.name, url: s.url, text } : null;
       } catch { return null; }
     });
@@ -1618,7 +1710,10 @@ function registerHandlers() {
   const monitorScheduler = createMonitorScheduler({
     loaders: { news: loadNews, quakes: loadQuakes, indices: loadIndices },
     send: sendLive,
-    status: update => pushMonitor("feed-status", update)
+    status: update => pushMonitor("feed-status", update),
+    /* A news round walks 39 real RSS sources; the 25 s single-URL default could never finish one, so every
+       round was thrown away and the ticker never had a headline. Quakes/indices keep the 25 s default. */
+    timeoutMs: { news: 2 * 60 * 1000 }
   });
 
   function startLiveHub() {
@@ -2198,6 +2293,9 @@ function registerHandlers() {
           preload: path.join(__dirname, "monitor-preload.js"),
           contextIsolation: true,
           nodeIntegration: false,
+          // Headlines and feed text never need a spell dictionary — every
+          // renderer that has one pays RAM for it.
+          spellcheck: false,
           // The monitor renders untrusted headlines and has no filesystem or webUtils use: it gets the
           // strongest sandbox in the app. The chat preload needs webUtils.getPathForFile for drag-and-drop,
           // so those two windows stay unsandboxed until that path has its own sandboxed bridge.
@@ -2491,6 +2589,9 @@ function createWindow() {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      // Notes are typed in Vietnamese and English mixed; the spell dictionary
+      // only marks both as wrong and costs every renderer its RAM.
+      spellcheck: false,
       sandbox: false
     }
   });

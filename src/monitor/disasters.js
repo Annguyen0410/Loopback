@@ -58,6 +58,32 @@ export async function fetchGDACS() {
   return null;
 }
 
+/**
+ * GDACS RSS titles read "Green earthquake (Magnitude 6.8M, Depth:10km) in
+ * Chile 26 Km From Ovalle" — the colour word is the alert level (already on
+ * the badge) and the parenthesis is data (belongs in meta). The panel shows
+ * the place, not the schema (screenshot review).
+ */
+export function splitGdacsTitle(raw) {
+  let t = String(raw || "").replace(/^(Green|Orange|Red|Yellow)\s+/i, "");
+  /* The parenthesis can sit anywhere ("earthquake (Magnitude 6.8M, Depth:10km)
+     in Mexico …") — extract it wherever it is and let the title keep the place. */
+  let badge = "";
+  t = t.replace(/\(([^)]*)\)/g, (_, inside) => {
+    const mag = /Magnitude\s*([\d.]+)\s*M?/i.exec(inside);
+    const dep = /Depth:?\s*([\d.]+)\s*km/i.exec(inside);
+    badge = [mag ? "M" + mag[1] : "", dep ? Math.round(Number(dep[1])) + "km" : ""].filter(Boolean).join(" · ");
+    return " ";
+  });
+  /* GDACS quake titles embed "30/11/2026 13:36 UTC, " — the panel's meta already
+     carries a date, and keeping both squeezed the title down to "Ea… i…"
+     (found in the post-fix screenshot). */
+  t = t.replace(/\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}\s*UTC,?\s*/gi, " ");
+  t = t.replace(/\s+/g, " ").replace(/\s+,/g, ",").trim();
+  if (t && /[a-z]/.test(t[0])) t = t[0].toUpperCase() + t.slice(1);
+  return { title: t, badge };
+}
+
 export function renderGDACS(items) {
   const el = $("gdacsList");
   if (!el) return;
@@ -100,13 +126,14 @@ export function renderGDACS(items) {
         quality: "official"
       });
     }
-    const meta = it.country
-      ? esc(it.country) + " · " + (it.pubDate || "").slice(0, 16)
-      : esc((it.pubDate || "").slice(0, 16));
+    /* Compact meta: a rounded badge + the date without its weekday — the long
+       version stole the title's width (screenshot review). */
+    const meta = [splitGdacsTitle(it.title).badge, String(it.pubDate || "").replace(/^[A-Za-z]{3},\s*/, "").slice(0, 11)]
+      .filter(Boolean).join(" · ");
     const href = safeHref(it.link || "https://www.gdacs.org/");
     html += '<div class="gdacs-row">' +
       '<span class="gdacs-level ' + cls + '" title="' + escAttr((it.severity || "unknown") + " — " + (it.kind || "")) + '">' + esc(it.icon || "⚠") + "</span>" +
-      '<span class="gdacs-title"><a href="' + href + '" target="_blank" rel="noopener">' + esc(it.title) + "</a></span>" +
+      '<span class="gdacs-title"><a href="' + href + '" target="_blank" rel="noopener">' + esc(splitGdacsTitle(it.title).title) + "</a></span>" +
       '<span class="gdacs-meta">' + meta + "</span></div>";
   }
   el.innerHTML = html;

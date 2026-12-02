@@ -48,7 +48,6 @@ export function renderQuakeEmptyState() {
   const st = $("stats");
   if (st) {
     st.innerHTML =
-      '<button class="widget-toggle" title="Toggle" data-target="stats">&#x23FB;</button>' +
       '<div class="panel-head">SEISMIC STATS</div>' +
       '<div class="panel-empty">USGS feed unreachable</div>';
   }
@@ -116,7 +115,6 @@ export function renderStats(features) {
   }
   avgDepth = total ? (avgDepth / total).toFixed(1) : "0";
   st.innerHTML =
-    '<button class="widget-toggle" title="Toggle" data-target="stats">&#x23FB;</button>' +
     '<div class="panel-head">SEISMIC STATS</div>' +
     '<div class="stat-row"><span class="stat-label">Total (24h)</span><span class="stat-value">' + total + "</span></div>" +
     '<div class="stat-row"><span class="stat-label">Max Magnitude</span><span class="stat-value mag">' + maxMag.toFixed(1) + "</span></div>" +

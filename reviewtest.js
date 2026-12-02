@@ -2,7 +2,8 @@
  * button" is a promise, so it gets a suite like every other feature:
  *   1. a completed region shot opens the review window — visible, in front,
  *      sized to the image, off the taskbar, with the image really decoded
- *   2. Download writes a real PNG into the Downloads folder with ONE click and
+ *   2. Download writes a real image (JPEG by default, the capture's own bytes)
+ *      into the Downloads folder with ONE click and
  *      says where it went (no dialog, no trip through the media library)
  *   3. Copy puts the same image on the clipboard
  *   4. a second shot replaces the review window instead of stacking them, and
@@ -15,9 +16,10 @@
  *   7. the minimize button really minimizes the card — it drops to the taskbar
  *      (the card keeps a taskbar button for exactly this) and comes back from
  *      there at the same size and place
- *   8. the name on disk reads day-month-year_hour-minute-second-shot.png, and
- *      Copy really leaves an image/png on the clipboard — the format a browser,
- *      a document or a chat box pastes
+ *   8. the name on disk reads day-month-year_hour-minute-second-shot.jpg (the
+ *      compact default — Settings → Screenshots switches new captures back to
+ *      lossless .png), and Copy really leaves an image/png on the clipboard —
+ *      the format a browser, a document or a chat box pastes
  *
  * Run (close the app first — it owns the single-instance lock):
  *   npx electron reviewtest.js
@@ -43,7 +45,7 @@ require("./main.js");
 
 const USER_DATA = app.getPath("userData");
 const CAPTURES = path.join(USER_DATA, "captures");
-const caps = () => (fs.existsSync(CAPTURES) ? fs.readdirSync(CAPTURES).filter(f => f.endsWith(".png")) : []);
+const caps = () => (fs.existsSync(CAPTURES) ? fs.readdirSync(CAPTURES).filter(f => /\.(png|jpg)$/i.test(f)) : []);
 const downloads = () => fs.readdirSync(DOWNLOADS);
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -167,9 +169,9 @@ app.whenReady().then(async () => {
     check("the image comes from the app's own local-file store",
       String(px.src || "").startsWith("local-file://"), { src: px.src });
     check("the card names the file and its size",
-      /160×120/.test(px.meta) && /shot\.png/.test(px.meta), { meta: px.meta });
-    check("the file is named day-month-year_hour-minute-second-shot.png",
-      /^\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2}-shot\.png$/.test(newly[0] || ""), { name: newly[0] });
+      /160×120/.test(px.meta) && /shot\.(png|jpg)/.test(px.meta), { meta: px.meta });
+    check("the file is named day-month-year_hour-minute-second-shot.<ext>",
+      /^\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2}-shot\.(png|jpg)$/.test(newly[0] || ""), { name: newly[0] });
     check("the Download button exists on the card", px.download === true);
 
     const toastShown = await main.webContents.executeJavaScript(
@@ -218,16 +220,21 @@ app.whenReady().then(async () => {
     }, 25, 200);
     const savedPath = saved ? path.join(DOWNLOADS, saved) : null;
     const bytes = savedPath && fs.existsSync(savedPath) ? fs.readFileSync(savedPath) : null;
-    check("Download writes the PNG straight into the Downloads folder (one click, no dialog)",
-      !!bytes && bytes.length > 1000 &&
-      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47,
-      { saved, bytes: bytes ? bytes.length : 0 });
+    /* The copy keeps the stored capture's format: PNG magic for .png, JPEG
+       magic for the compact .jpg default (Settings → Screenshots). */
+    const isJpg = /\.jpg$/i.test(newly[0] || saved || "");
+    const magicOk = !!bytes && (isJpg
+      ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+      : bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47);
+    check("Download writes the image straight into the Downloads folder (one click, no dialog)",
+      !!bytes && bytes.length > 1000 && magicOk,
+      { saved, bytes: bytes ? bytes.length : 0, isJpg });
     const src = CAPTURES && newly.length ? path.join(CAPTURES, newly[0]) : null;
     check("the downloaded copy is byte-identical to the stored capture",
       !!bytes && !!src && fs.existsSync(src) && Buffer.compare(bytes, fs.readFileSync(src)) === 0,
       { saved, src: src && path.basename(src) });
     const afterDl = await review.webContents.executeJavaScript("document.getElementById('status').textContent");
-    check("the card says where the file went", /Saved to .+\.png$/i.test(afterDl), { status: afterDl });
+    check("the card says where the file went", /Saved to .+\.(png|jpg)$/i.test(afterDl), { status: afterDl });
 
     /* ---- 3. Copy → clipboard ------------------------------------------- */
     await review.webContents.executeJavaScript("document.getElementById('btnCopy').click()");

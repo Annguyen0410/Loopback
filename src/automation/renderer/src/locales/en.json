@@ -320,6 +320,16 @@
     "presetProviderHint": "Preset provider: {{provider}}",
     "writeOpencodeDone": "Provider written to the OpenCode config: {{path}} — restart OpenCode to pick it up"
   },
+  "pomodoro": {
+    "title": "Pomodoro focus timer",
+    "phase": { "work": "Focus", "short": "Short break", "long": "Long break" },
+    "completed": "{{count}} blocks done",
+    "start": "Start",
+    "resume": "Resume",
+    "pause": "Pause",
+    "skip": "Skip",
+    "reset": "Reset"
+  },
   "leetcode": {
     "title": "LeetCode Daily Tracker",
     "subtitle": "Polls the daily challenge, notifies you and opens it in your browser",
@@ -443,15 +453,23 @@
   },
   "tabclick": {
     "title": "Tab auto click (background)",
-    "hint": "Click tab A while you keep using tab B in the same window. Runs through the DevTools protocol, so clicks stay inside tab A and never reach the tab you are using. Open the debug browser (Opera GX / Chrome / Edge) with its dedicated profile, sign in once, then pick the tab.",
+    "hint": "Click tab A while you keep using tab B in the same window. Runs through the DevTools protocol, so clicks stay inside tab A and never reach the tab you are using. Open the debug browser (Opera GX / Chrome / Edge) with its dedicated profile, sign in once, then pick the tab — you can pick the point straight from a screenshot, so tab A never has to be in front.",
     "endpoint": "Debug endpoint (CDP)",
+    "endpointHint": "This is the browser's local debug port, never the website. Paste the site address into the debug browser's address bar, then press ↻ Refresh.",
+    "refresh": "Refresh",
+    "pagePasted": "That box takes the debug port, not a website — but this page can be opened in the debug browser.",
+    "openPage": "Open it in the debug browser",
+    "pageOpened": "Opened {{url}} — pick it in Target tab (A), then choose the click point.",
     "launch": "Open debug browser",
     "connect": "Connect & list tabs",
     "tab": "Target tab (A)",
     "noTabs": "No page tabs found — open the site, then connect again",
     "chooseTab": "Connect and choose a tab first",
     "launched": "Opened {{browser}} with a debug port. Sign in, open the tab, then connect.",
-    "pick": "Pick the click point in tab A",
+    "pick": "Click in tab A",
+    "pickShot": "Pick from a screenshot",
+    "shotHint": "Click the exact spot in this picture of tab A. The tab can stay in the background — only the browser window has to be open (not minimised).",
+    "shotFailed": "Could not capture tab A — keep the browser window open (not minimised) and try again.",
     "pickWaiting": "Switch to \"{{title}}\" and click the exact point to auto-click (that click is swallowed, it will not activate the page).",
     "pointPicked": "Point captured ({{x}}, {{y}}) in the tab.",
     "pickTimeout": "Timed out waiting for the click — try again.",
@@ -461,7 +479,7 @@
     "clicks": "clicks",
     "interval": "Interval (ms)",
     "clicksPerTick": "Clicks per tick",
-    "backgroundHint": "Now switch to tab B and use it normally — clicks stay in tab A. The app keeps that page focused/active so background throttling does not block it. Close the debug browser when done; its debug port is local-only."
+    "backgroundHint": "Switch to another tab, another window or another app — clicks stay in tab A, even while it is hidden. Stop only stops the clicking; the tab and your logins stay open, so Start resumes instantly. Close the debug browser yourself when you are done; its debug port is local-only."
   },
   "promptforge": {
     "title": "PromptForge",

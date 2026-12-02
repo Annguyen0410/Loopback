@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   AutoClickerConfig,
   AutoClickerStatus,
   KeyPresserConfig,
   KeyPresserStatus,
+  TabClickerScreenshot,
   TabClickerStatus,
   TabClickerTab
 } from '@shared/types'
@@ -67,6 +68,8 @@ export default function AutoClick() {
   const [keyerConfig, setKeyerConfig] = useState<KeyPresserConfig>(KEYER_DEFAULTS)
   const [keyerStatus, setKeyerStatus] = useState<KeyPresserStatus>({ running: false, presses: 0 })
   const [tabEndpoint, setTabEndpoint] = useState('http://127.0.0.1:9222')
+  /** Last endpoint that answered — used when the field holds a page address. */
+  const [tabLastEndpoint, setTabLastEndpoint] = useState('http://127.0.0.1:9222')
   const [tabTabs, setTabTabs] = useState<TabClickerTab[]>([])
   const [tabIndex, setTabIndex] = useState(-1)
   const [tabPoint, setTabPoint] = useState<{ x: number; y: number } | null>(null)
@@ -74,6 +77,7 @@ export default function AutoClick() {
   const [tabStatus, setTabStatus] = useState<TabClickerStatus>({ running: false, clicks: 0 })
   const [tabBusy, setTabBusy] = useState<string | null>(null)
   const [tabNotice, setTabNotice] = useState<string | null>(null)
+  const [tabShot, setTabShot] = useState<TabClickerScreenshot | null>(null)
 
   useEffect(() => {
     void window.api.clicker.status().then((res) => {
@@ -176,17 +180,43 @@ export default function AutoClick() {
     else setError(res.error ?? 'Unknown error')
   }
 
-  const refreshTabTabs = async (endpoint: string): Promise<void> => {
+  /**
+   * Reload the tab list, keeping the tab the user picked (matched by URL,
+   * because indexes shift when tabs open or close). A tab opened after the
+   * last listing only appears here, hence the Refresh button.
+   */
+  const refreshTabTabs = async (endpoint: string): Promise<TabClickerTab[]> => {
     const res = await window.api.tabClicker.listTabs(endpoint)
-    if (res.ok && res.data) {
-      setTabTabs(res.data)
-      const active = res.data.find((tab) => tab.active) ?? res.data[0]
-      setTabIndex(active ? active.index : -1)
-      setTabPoint(null)
-      if (res.data.length === 0) setTabNotice(t('tabclick.noTabs'))
-    } else {
+    if (!res.ok || !res.data) {
       setTabNotice(res.error ?? 'Unknown error')
+      return []
     }
+    const tabs = res.data
+    setTabTabs(tabs)
+    setTabLastEndpoint(endpoint)
+    if (tabs.length === 0) {
+      setTabIndex(-1)
+      setTabNotice(t('tabclick.noTabs'))
+      return tabs
+    }
+    const current = tabTabs.find((tab) => tab.index === tabIndex)
+    const keep =
+      (current ? tabs.find((tab) => tab.url === current.url) : undefined) ??
+      tabs.find((tab) => tab.active) ??
+      tabs[0]
+    if (current?.url !== keep.url) {
+      setTabPoint(null)
+      setTabShot(null)
+    }
+    setTabIndex(keep.index)
+    return tabs
+  }
+
+  const refreshTabs = async (): Promise<void> => {
+    setTabBusy('refresh')
+    setTabNotice(null)
+    await refreshTabTabs(tabEndpoint)
+    setTabBusy(null)
   }
 
   const launchTabBrowser = async (): Promise<void> => {
@@ -210,6 +240,38 @@ export default function AutoClick() {
     setTabBusy(null)
   }
 
+  /** A page address pasted into the endpoint field, if there is one. */
+  const pastedPageUrl = ((): string | null => {
+    const value = tabEndpoint.trim()
+    if (!/^https?:\/\//i.test(value)) return null
+    try {
+      const parsed = new URL(value)
+      return parsed.pathname && parsed.pathname !== '/' ? parsed.toString() : null
+    } catch {
+      return null
+    }
+  })()
+
+  /** Open that page in the debug browser, then make it the selected tab. */
+  const openPastedPage = async (): Promise<void> => {
+    if (!pastedPageUrl) return
+    setTabBusy('open')
+    setTabNotice(null)
+    const endpoint = tabLastEndpoint
+    const res = await window.api.tabClicker.openPage(endpoint, pastedPageUrl)
+    if (res.ok && res.data) {
+      const openedUrl = res.data.url
+      setTabEndpoint(endpoint)
+      const tabs = await refreshTabTabs(endpoint)
+      const opened = tabs.find((tab) => tab.url === openedUrl)
+      if (opened) setTabIndex(opened.index)
+      setTabNotice(t('tabclick.pageOpened', { url: openedUrl }))
+    } else {
+      setTabNotice(res.error ?? 'Unknown error')
+    }
+    setTabBusy(null)
+  }
+
   const pickTab = async (): Promise<void> => {
     const tab = tabTabs.find((entry) => entry.index === tabIndex)
     if (!tab) {
@@ -228,13 +290,59 @@ export default function AutoClick() {
     }
   }
 
-  const startTab = async (): Promise<void> => {
+  /** Pick the point from a picture of the tab — no need to bring it to front. */
+  const pickTabFromShot = async (): Promise<void> => {
     const tab = tabTabs.find((entry) => entry.index === tabIndex)
-    if (!tab || !tabPoint) {
+    if (!tab) {
+      setTabNotice(t('tabclick.chooseTab'))
+      return
+    }
+    setTabBusy('shot')
+    setTabNotice(null)
+    const res = await window.api.tabClicker.screenshot(tabEndpoint, tab.index, tab.url)
+    setTabBusy(null)
+    if (res.ok && res.data) {
+      setTabShot(res.data)
+      setTabPoint(null)
+    } else {
+      setTabShot(null)
+      setTabNotice(res.error ?? t('tabclick.shotFailed'))
+    }
+  }
+
+  const chooseFromShot = (e: MouseEvent<HTMLImageElement>): void => {
+    if (!tabShot) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * tabShot.width)
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * tabShot.height)
+    const px = Math.min(Math.max(0, x), tabShot.width - 1)
+    const py = Math.min(Math.max(0, y), tabShot.height - 1)
+    setTabPoint({ x: px, y: py })
+    setTabShot(null)
+    setTabNotice(t('tabclick.pointPicked', { x: px, y: py }))
+  }
+
+  const startTab = async (): Promise<void> => {
+    if (!tabPoint) {
       setTabNotice(t('tabclick.chooseTab'))
       return
     }
     setTabNotice(null)
+    setTabBusy('start')
+    // Re-list first: the tab may have been opened after the last listing, and
+    // its index may have moved since the point was picked.
+    const tabs = await refreshTabTabs(tabEndpoint)
+    setTabBusy(null)
+    const picked = tabTabs.find((entry) => entry.index === tabIndex)
+    const tab =
+      (picked ? tabs.find((entry) => entry.url === picked.url) : undefined) ??
+      tabs.find((entry) => entry.index === tabIndex)
+    if (!tab) {
+      setTabNotice(t('tabclick.chooseTab'))
+      return
+    }
+    if (tab.index !== tabIndex) setTabIndex(tab.index)
     const res = await window.api.tabClicker.start({
       endpoint: tabEndpoint,
       tabIndex: tab.index,
@@ -355,6 +463,7 @@ export default function AutoClick() {
               disabled={tabStatus.running}
               onChange={(e) => setTabEndpoint(e.target.value)}
             />
+            <span className="muted small-hint">{t('tabclick.endpointHint')}</span>
           </label>
           <div className="btn-row" style={{ alignSelf: 'end' }}>
             <button className="btn" disabled={tabBusy !== null || tabStatus.running} onClick={() => void launchTabBrowser()}>
@@ -363,7 +472,23 @@ export default function AutoClick() {
             <button className="btn" disabled={tabBusy !== null || tabStatus.running} onClick={() => void connectTab()}>
               {tabBusy === 'connect' ? t('common.loading') : t('tabclick.connect')}
             </button>
+            <button className="btn" disabled={tabBusy !== null || tabStatus.running} onClick={() => void refreshTabs()}>
+              ↻ {tabBusy === 'refresh' ? t('common.loading') : t('tabclick.refresh')}
+            </button>
           </div>
+
+          {pastedPageUrl && (
+            <div className="alert alert-warn" style={{ gridColumn: '1 / -1' }}>
+              {t('tabclick.pagePasted')}{' '}
+              <button
+                className="btn btn-sm"
+                disabled={tabBusy !== null || tabStatus.running}
+                onClick={() => void openPastedPage()}
+              >
+                ▶ {tabBusy === 'open' ? t('common.loading') : t('tabclick.openPage')}
+              </button>
+            </div>
+          )}
 
           <label>
             <span>{t('tabclick.tab')}</span>
@@ -373,6 +498,7 @@ export default function AutoClick() {
               onChange={(e) => {
                 setTabIndex(Number(e.target.value))
                 setTabPoint(null)
+                setTabShot(null)
               }}
             >
               {tabTabs.length === 0 && <option value={-1}>{t('tabclick.noTabs')}</option>}
@@ -387,13 +513,16 @@ export default function AutoClick() {
             <button
               className="btn"
               disabled={tabIndex < 0 || tabBusy !== null || tabStatus.running}
+              onClick={() => void pickTabFromShot()}
+            >
+              {tabBusy === 'shot' ? t('common.loading') : `📷 ${t('tabclick.pickShot')}`}
+            </button>
+            <button
+              className="btn"
+              disabled={tabIndex < 0 || tabBusy !== null || tabStatus.running}
               onClick={() => void pickTab()}
             >
-              {tabBusy === 'pick'
-                ? t('common.loading')
-                : tabPoint
-                  ? `◎ (${tabPoint.x}, ${tabPoint.y})`
-                  : `◎ ${t('tabclick.pick')}`}
+              {tabBusy === 'pick' ? t('common.loading') : `◎ ${t('tabclick.pick')}`}
             </button>
           </div>
 
@@ -463,7 +592,27 @@ export default function AutoClick() {
           </label>
         </div>
 
+        {tabShot && (
+          <div className="tab-shot">
+            <p className="muted small-hint" style={{ margin: 0 }}>{t('tabclick.shotHint')}</p>
+            <img src={tabShot.imageDataUrl} alt="" title={t('tabclick.shotHint')} onClick={chooseFromShot} />
+            <div className="btn-row">
+              <button className="btn btn-sm" onClick={() => setTabShot(null)}>
+                {t('common.cancel')}
+              </button>
+              <span className="muted small-hint">
+                {tabShot.width}×{tabShot.height}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="form-actions">
+          {tabPoint && !tabStatus.running && (
+            <span className="badge badge-category">
+              ◎ ({tabPoint.x}, {tabPoint.y})
+            </span>
+          )}
           {!tabStatus.running ? (
             <button
               className="btn btn-primary"

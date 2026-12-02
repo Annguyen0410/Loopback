@@ -1530,3 +1530,22 @@ kbd {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Tab auto click — screenshot point picker */
+.tab-shot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tab-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  cursor: crosshair;
+  user-select: none;
+}

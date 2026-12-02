@@ -7,7 +7,7 @@ import { initClickerHotkey, stopClickerOnQuit, toggleClicker } from './services/
 import { stopKeyPresser } from './services/key-presser'
 import { runDailyRoutine } from './services/routine'
 import { applyRemoteConfig, getRemoteInfo, setRemoteEnabled, stopRemoteServer } from './services/remote-control'
-import { stopTabClicker } from './services/tab-clicker'
+import { disposeTabClicker, stopTabClicker } from './services/tab-clicker'
 import { startPromptForgeModelWatcher, stopAllPromptForgeStreams, stopPromptForgeModelWatcher } from './services/prompt-forge'
 import { clearClipboardOnQuit } from './services/clipboard-guard'
 import { hideGhost } from './services/ghost-cursor'
@@ -16,6 +16,7 @@ import { createLogger } from './utils/logger'
 const log = createLogger('bootstrap')
 
 let initialised = false
+let bootTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
  * Boot the automation module inside the Messenger main process.
@@ -55,10 +56,21 @@ export async function initAutomation(host: AutomationHost): Promise<void> {
   }
 
   await step('ipc', () => registerAutomationIpc())
-  await step('scheduler', () => initScheduler())
   await step('hotkey', () => initClickerHotkey())
-  await step('remote', () => applyRemoteConfig())
-  await step('promptforge-watcher', () => startPromptForgeModelWatcher())
+
+  /* The scheduler, the phone server and the PromptForge model watcher are
+     background services: nothing reads them while the app is still coming up,
+     and running them here kept the main process busy on the chat window's
+     launch path. They come up just after boot instead — the workspace window
+     is never opened that fast — and shutdownAutomation() cancels the timer if
+     the app quits before it fires. */
+  bootTimer = setTimeout(() => {
+    bootTimer = null
+    if (!initialised) return
+    void step('scheduler', () => initScheduler())
+    void step('remote', () => applyRemoteConfig())
+    void step('promptforge-watcher', () => startPromptForgeModelWatcher())
+  }, 1200)
 
   initialised = true
   log.info(`automation module ready at ${automationRoot()}`)
@@ -68,6 +80,10 @@ export async function initAutomation(host: AutomationHost): Promise<void> {
 export async function shutdownAutomation(): Promise<void> {
   if (!initialised) return
   initialised = false
+  if (bootTimer) {
+    clearTimeout(bootTimer)
+    bootTimer = null
+  }
 
   const stop = (name: string, fn: () => void): void => {
     try {
@@ -81,7 +97,7 @@ export async function shutdownAutomation(): Promise<void> {
     stopClickerOnQuit()
     unregisterHotkey('auto-clicker')
   })
-  stop('tab-clicker', () => stopTabClicker())
+  stop('tab-clicker', () => disposeTabClicker())
   stop('remote', () => stopRemoteServer())
   stop('scheduler', () => stopScheduler())
   stop('promptforge-streams', () => stopAllPromptForgeStreams())

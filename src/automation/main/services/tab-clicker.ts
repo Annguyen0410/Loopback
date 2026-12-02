@@ -4,7 +4,7 @@ import { createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
 import { browserProfilesDir } from '../paths'
 import { chromium, type Browser, type CDPSession, type Page } from 'playwright-core'
-import type { TabClickerConfig, TabClickerStatus, TabClickerTab } from '@shared/types'
+import type { TabClickerConfig, TabClickerScreenshot, TabClickerStatus, TabClickerTab } from '@shared/types'
 import { createLogger } from '../utils/logger'
 
 const log = createLogger('tab-clicker')
@@ -19,8 +19,31 @@ let startedAt = 0
 /** PID of the browser this module launched — the only process it may kill. */
 let launchedPid: number | null = null
 
+/**
+ * The endpoint is the browser's local debug port, never a page address. A
+ * pasted website URL is the most common mix-up, so it is rejected with a
+ * message that says where that URL actually belongs.
+ */
 function normalizeEndpoint(endpoint: string): string {
-  return endpoint.trim().replace(/\/+$/, '')
+  const trimmed = endpoint.trim().replace(/\/+$/, '')
+  if (!trimmed) throw new Error('CDP endpoint is required')
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(
+      `"${trimmed}" is not a debug endpoint — use http://127.0.0.1:9222 (the port the debug browser opens).`
+    )
+  }
+  if (!['http:', 'https:', 'ws:'].includes(parsed.protocol)) {
+    throw new Error(`"${trimmed}" is not a debug endpoint — use http://127.0.0.1:9222.`)
+  }
+  if (parsed.pathname && parsed.pathname !== '/') {
+    throw new Error(
+      `"${trimmed}" is a website address, not a debug endpoint. Keep http://127.0.0.1:9222 here and paste that site address into the debug browser's address bar; press Refresh tabs to make the tab appear.`
+    )
+  }
+  return trimmed
 }
 
 function portFree(port: number): Promise<boolean> {
@@ -36,6 +59,8 @@ function portFree(port: number): Promise<boolean> {
  * Close the browser this module started, and nothing else. A browser the user
  * launched on their own debug port has no recorded PID and is left alone.
  * `taskkill /T` walks the PID's own child tree (renderer/GPU helpers).
+ * Only called when the app quits: stopping the clicker must leave the tab —
+ * and the logins in it — running in the background.
  */
 function killLaunchedBrowser(): void {
   if (launchedPid === null) return
@@ -79,6 +104,16 @@ async function connect(endpoint: string): Promise<Browser> {
       `Cannot attach to ${normalized} (${message}). Open the debug browser first, or start your own with --remote-debugging-port=${DEFAULT_PORT}.`
     )
   }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms)
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      (err) => { clearTimeout(timer); reject(err) }
+    )
+  })
 }
 
 function pagesOf(browser: Browser): Page[] {
@@ -152,6 +187,83 @@ export async function pickTabClickerPoint(
   }
 }
 
+/**
+ * A PNG of the tab's viewport, encoded as a data URL. `width`/`height` are CSS
+ * pixels, so a point picked on the picture can be sent back as-is.
+ *
+ * This is what lets the user choose the click point without bringing the tab
+ * to the front: the picture is captured over the DevTools protocol, including
+ * for a tab the user is not looking at.
+ */
+export async function screenshotTab(
+  endpoint: string,
+  tabIndex: number,
+  tabUrl?: string
+): Promise<TabClickerScreenshot> {
+  if (session) throw new Error('Stop the tab clicker before taking a new screenshot')
+  const browser = await connect(endpoint)
+  const page = resolvePage(browser, tabIndex, tabUrl)
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    // Background tabs are throttled until the page is told it is visible.
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
+    const viewport = (await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })')) as {
+      width: number
+      height: number
+    }
+    const shot = await withTimeout(
+      cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }),
+      15_000,
+      'The tab did not answer the screenshot — keep the browser window open (not minimised) and try again.'
+    )
+    const data = (shot as { data?: string }).data
+    if (!data) throw new Error('The tab returned an empty screenshot — try again with the browser window open')
+    log.info(`screenshot of ${page.url()} (${viewport.width}x${viewport.height})`)
+    return {
+      imageDataUrl: `data:image/png;base64,${data}`,
+      width: Math.max(1, Math.round(viewport.width)),
+      height: Math.max(1, Math.round(viewport.height))
+    }
+  } finally {
+    await cdp.detach().catch(() => undefined)
+  }
+}
+
+/**
+ * Open a page in the debug browser and return its tab. This is how the site to
+ * click gets into the browser the clicker is attached to — pasting the address
+ * into the endpoint field would attach to nothing. A URL that is already open
+ * is reused instead of duplicated.
+ */
+export async function openTabClickerPage(endpoint: string, url: string): Promise<{ url: string }> {
+  if (session) throw new Error('Stop the tab clicker before opening another page')
+  let target: URL
+  try {
+    target = new URL(url.trim())
+  } catch {
+    throw new Error(`"${url}" is not a page address`)
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    throw new Error('Only http:// and https:// pages can be opened in the debug browser')
+  }
+  const wanted = target.href
+  const withoutHash = (value: string): string => value.split('#')[0]
+  const browser = await connect(endpoint)
+  const existing = pagesOf(browser).find(
+    (page) => !page.isClosed() && withoutHash(page.url()) === withoutHash(wanted)
+  )
+  if (existing) {
+    log.info(`page already open: ${existing.url()}`)
+    return { url: existing.url() }
+  }
+  const context = browser.contexts()[0]
+  if (!context) throw new Error('The debug browser has no window open — open it first, then try again.')
+  const page = await context.newPage()
+  await page.goto(wanted, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => undefined)
+  log.info(`opened ${page.url()} in the debug browser`)
+  return { url: page.url() }
+}
+
 export async function startTabClicker(config: TabClickerConfig): Promise<TabClickerStatus> {
   if (session) throw new Error('Tab clicker is already running')
   if (!Number.isFinite(config.x) || !Number.isFinite(config.y)) {
@@ -166,9 +278,20 @@ export async function startTabClicker(config: TabClickerConfig): Promise<TabClic
 
   const browser = await connect(config.endpoint)
   const page = resolvePage(browser, config.tabIndex, config.tabUrl)
+  const viewport = (await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })')) as {
+    width: number
+    height: number
+  }
+  if (config.x >= viewport.width || config.y >= viewport.height) {
+    throw new Error(
+      `Click point (${Math.round(config.x)}, ${Math.round(config.y)}) is outside the tab (${Math.round(viewport.width)}x${Math.round(viewport.height)}) — pick it again.`
+    )
+  }
   const cdp = await page.context().newCDPSession(page)
   // A hidden tab normally throttles input/timers. Pretend it is focused and
   // active so the background tab answers clicks while another tab is in front.
+  // Clicks go through THIS page's DevTools session, so they cannot land in any
+  // other tab, window or application.
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
   await cdp.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined)
 
@@ -222,6 +345,11 @@ async function tick(): Promise<void> {
   if (session) timer = setTimeout(() => void tick(), Math.max(20, config.intervalMs))
 }
 
+/**
+ * Stop clicking and keep everything else: the target tab, the browser and the
+ * logged-in session stay open in the background, so Start picks up again
+ * without relaunching or re-picking the point.
+ */
 export function stopTabClicker(): TabClickerStatus {
   if (timer) {
     clearTimeout(timer)
@@ -229,8 +357,6 @@ export function stopTabClicker(): TabClickerStatus {
   }
   const active = session
   session = null
-  connection = null
-  killLaunchedBrowser()
   if (active) {
     // Hand the tab back to the browser: drop the forced focus state so the
     // page behaves normally again once clicking stops.
@@ -245,8 +371,17 @@ export function stopTabClicker(): TabClickerStatus {
     ...(status.tabTitle ? { tabTitle: status.tabTitle } : {}),
     ...(status.error ? { error: status.error } : {})
   }
-  log.info(`stopped after ${status.clicks} clicks`)
+  log.info(`stopped after ${status.clicks} clicks (browser left open in the background)`)
   return status
+}
+
+/** Stop clicking and close the browser this module launched. App quit only. */
+export function disposeTabClicker(): void {
+  stopTabClicker()
+  const active = connection
+  connection = null
+  if (active) void active.browser.close().catch(() => undefined)
+  killLaunchedBrowser()
 }
 
 export function getTabClickerStatus(): TabClickerStatus {

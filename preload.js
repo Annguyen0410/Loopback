@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld("api", {
 
   /* Misc */
   notify: o => ipcRenderer.invoke("notify:show", o),
+  /* Local reminders — the timer lives in main so they fire with every window closed. */
+  reminders: {
+    add: o => ipcRenderer.invoke("reminders:add", o),
+    list: () => ipcRenderer.invoke("reminders:list"),
+    cancel: id => ipcRenderer.invoke("reminders:cancel", id)
+  },
   setTheme: m => ipcRenderer.invoke("theme:set", m),
   openMonitor: () => ipcRenderer.send("monitor:open"),
 

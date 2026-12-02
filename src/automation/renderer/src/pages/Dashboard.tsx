@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { AppInfo, NotificationItem } from '@shared/types'
 import TaskList from '../components/TaskList'
 import LeetCodeCard from '../components/LeetCodeCard'
+import PomodoroCard from '../components/PomodoroCard'
 import DailyStrip from '../components/DailyStrip'
 
 export default function Dashboard() {
@@ -84,6 +85,11 @@ export default function Dashboard() {
       <h2>{t('nav.daily')}</h2>
       <div className="card">
         <DailyStrip />
+      </div>
+
+      <h2>🍅 {t('pomodoro.title')}</h2>
+      <div className="card">
+        <PomodoroCard />
       </div>
 
       <h2>{t('home.sectionTasks')}</h2>

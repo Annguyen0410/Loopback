@@ -37,6 +37,12 @@ export const IPC = {
   leetcodeGetDaily: 'automation:leetcode:get-daily',
   leetcodeCheckNow: 'automation:leetcode:check-now',
 
+  pomodoroStatus: 'automation:pomodoro:status',
+  pomodoroStart: 'automation:pomodoro:start',
+  pomodoroPause: 'automation:pomodoro:pause',
+  pomodoroReset: 'automation:pomodoro:reset',
+  pomodoroSkip: 'automation:pomodoro:skip',
+
   socialPublish: 'automation:social:publish',
   socialHistory: 'automation:social:history',
 
@@ -75,6 +81,8 @@ export const IPC = {
 
   tabClickerListTabs: 'automation:tab-clicker:list-tabs',
   tabClickerPickPoint: 'automation:tab-clicker:pick-point',
+  tabClickerScreenshot: 'automation:tab-clicker:screenshot',
+  tabClickerOpenPage: 'automation:tab-clicker:open-page',
   tabClickerLaunch: 'automation:tab-clicker:launch',
   tabClickerStart: 'automation:tab-clicker:start',
   tabClickerStop: 'automation:tab-clicker:stop',

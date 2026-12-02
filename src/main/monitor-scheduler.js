@@ -27,19 +27,20 @@
  * rate, not a default:
  *
  *   news    5 min — publishers post at minute-to-hour scale; 39 feeds × 12/hour is already ~470 requests/hour.
- *   quakes  2 min — the USGS all_day summary itself only refreshes every ~5 min, so 2 min is faster than the
- *                   data; 20 s was five times faster than the feed could possibly change.
+ *   quakes  60 s — the USGS summary feeds rebuild about once a minute, so a 60 s poll is real-time without
+ *                  ever beating the source; the old 2 min made a fresh quake sit invisible for up to 2 min.
  *   indices 5 min — a glanceable ticker, not an execution feed, and `https.get` is an **undocumented** Yahoo
  *                   endpoint: 29 symbols every 2 min was 870 requests/hour for numbers that move slowly. 5 min
  *                   is 348/hour and still fresher than a market panel needs to be.
  */
 const FEED_CADENCE = {
   news: 5 * 60 * 1000,
-  quakes: 2 * 60 * 1000,
+  quakes: 60 * 1000,
   indices: 5 * 60 * 1000
 };
 
-/** Requests a feed may take before it gets a deadline. */
+/** Requests a feed may take before it gets a deadline. A `timeoutMs` map entry overrides it per feed:
+ * one URL is quick, a 39-source news round legitimately takes minutes. */
 const FEED_TIMEOUT_MS = 25 * 1000;
 
 /** Longest backoff after repeated failures. */
@@ -120,16 +121,18 @@ function createMonitorScheduler({
     feed.attempts++;
     feed.lastAttempt = now();
     feed.controller = new AbortController();
+    const budget = (typeof timeoutMs === 'number' ? timeoutMs : timeoutMs[feed.name]) || FEED_TIMEOUT_MS;
     const deadline = setTimer(() => {
       try { feed.controller.abort(); } catch { /* already gone */ }
-    }, timeoutMs);
+    }, budget);
     if (deadline && typeof deadline.unref === 'function') deadline.unref();
 
     try {
       const data = await loader({ signal: feed.controller.signal });
       if (!running) return; // stopped while the request was in flight: never push into a closed window
       if (data == null) throw new Error('empty');
-      if (feed.controller.signal.aborted) throw new Error('timeout');
+      /* Data that resolved after the deadline still goes out: the deadline only exists to stop a hung
+         cycle, and a partial multi-source round (news) is real data, not a failure to discard. */
       feed.failures = 0;
       feed.lastOk = now();
       send(feed.name, data);

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { browserProfilesDir, checkinFailuresDir } from '../paths'
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core'
@@ -57,6 +57,29 @@ function profileDir(accountId: string): string {
   return dir
 }
 
+/**
+ * Chromium's persistent profile grows without bound: `Cache`, `Code Cache` and
+ * the GPU caches are pure re-downloadable state and were measured at hundreds
+ * of megabytes. Logins live in Cookies / Local Storage and are never touched —
+ * only the caches are dropped, before a launch (so an old run can't leave a
+ * full disk behind) and again once the context is closed.
+ */
+export function pruneBrowserProfileCache(profile: string): void {
+  const targets = [
+    'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
+    'component_crx_cache', 'GrShaderCache', 'ShaderCache',
+    join('Default', 'Cache'), join('Default', 'Code Cache'), join('Default', 'GPUCache'),
+    join('Default', 'DawnGraphiteCache'), join('Default', 'DawnWebGPUCache')
+  ]
+  for (const rel of targets) {
+    try {
+      rmSync(join(profile, rel), { recursive: true, force: true })
+    } catch {
+      /* a locked file must never fail a check-in */
+    }
+  }
+}
+
 /** Launch installed Chrome/Edge (or a Playwright Chromium) — same order as the form filler. */
 async function launch(headless: boolean): Promise<Browser> {
   const channels: (string | undefined)[] = ['chrome', 'msedge', undefined]
@@ -76,13 +99,17 @@ async function launch(headless: boolean): Promise<Browser> {
 async function launchPersistent(profile: string, headless: boolean): Promise<BrowserContext> {
   const channels: (string | undefined)[] = ['chrome', 'msedge', undefined]
   const errors: string[] = []
+  // Capped HTTP cache (50 MB) — the default is unbounded and was measured at
+  // 205 MB across profiles on this machine.
+  const args = ['--disk-cache-size=52428800']
   for (const channel of channels) {
     try {
+      pruneBrowserProfileCache(profile)
       return await chromium.launchPersistentContext(profile, {
         headless,
         channel,
         viewport: { width: 1280, height: 820 },
-        args: channel ? ['--no-sandbox'] : undefined
+        args: channel ? [...args, '--no-sandbox'] : args
       })
     } catch (err) {
       errors.push(`${channel ?? 'bundled-chromium'}: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`)
@@ -330,6 +357,7 @@ export async function runBrowserCheckIn(
     if (!headless && !dryRun) await new Promise((resolve) => setTimeout(resolve, 2500))
     await context?.close().catch(() => undefined)
     await browser?.close().catch(() => undefined)
+    if (account.persistentProfile) pruneBrowserProfileCache(profileDir(account.id))
     emit('Browser closed')
   }
 }

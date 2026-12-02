@@ -22,6 +22,7 @@ export const settings = {
   pipDock: "right",     // "left" | "right" — which edge the bar parks on
   startAtLogin: true,   // Windows login item — on by default (boots to the tray)
   runInBackground: true,// the tray keeps the app alive with no window open
+  captureFormat: "jpg", // "jpg" (compact, ~70% smaller) | "png" (lossless) — new screenshots only
   recQuality: "hd",  // "sd" | "hd" | "fhd"
   recFps: 30,        // 30 | 60
   recCursor: true,   // draw the mouse pointer into the recording

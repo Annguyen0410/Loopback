@@ -41,8 +41,13 @@ const ALLOWED_HOSTS = new Set([
   'api.alternative.me',
   'api.open-meteo.com',
   'air-quality-api.open-meteo.com',
+  'geocoding-api.open-meteo.com',
+  /* NHC "Current Storms" — official Atlantic/Pacific cyclone fixes, keyless JSON. */
+  'www.nhc.noaa.gov', 'nhc.noaa.gov',
   'api.openaq.org', 'api.openaq.com',
   'www.gdacs.org', 'gdacs.org',
+  /* US National Weather Service — keyless, CORS-open alert stream (api.weather.gov). */
+  'api.weather.gov',
   'api.gdeltproject.org',
   'feeds.bbci.co.uk',
   'services.swpc.noaa.gov',

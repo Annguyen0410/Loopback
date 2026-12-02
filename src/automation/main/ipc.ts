@@ -41,6 +41,9 @@ import {
 } from './services/notification-service'
 import { getConfig, patchConfig } from './services/app-config'
 import { checkDailyOnce, fetchDaily } from './services/leetcode-tracker'
+import {
+  initPomodoro, pomodoroStatus, startPomodoro, pausePomodoro, resetPomodoro, skipPomodoro
+} from './services/pomodoro'
 import { listPostHistory, publishPost } from './services/social-posters'
 import { listTasks, reloadScheduler, runTaskNow, setTaskEnabled, testWatcher } from './services/scheduler'
 import { openLogsDir, readLogTail } from './services/logs'
@@ -78,7 +81,9 @@ import {
   getTabClickerStatus,
   launchTabClickerBrowser,
   listTabClickerTabs,
+  openTabClickerPage,
   pickTabClickerPoint,
+  screenshotTab,
   startTabClicker,
   stopTabClicker
 } from './services/tab-clicker'
@@ -188,6 +193,14 @@ export function registerAutomationIpc(): void {
   handle(IPC.leetcodeGetDaily, () => fetchDaily())
   handle(IPC.leetcodeCheckNow, () => checkDailyOnce(false))
 
+  // ── Pomodoro (the clock lives in main so a hidden window keeps ticking) ──
+  handle(IPC.pomodoroStatus, () => pomodoroStatus())
+  handle(IPC.pomodoroStart, () => startPomodoro())
+  handle(IPC.pomodoroPause, () => pausePomodoro())
+  handle(IPC.pomodoroReset, () => resetPomodoro())
+  handle(IPC.pomodoroSkip, () => skipPomodoro())
+  initPomodoro()
+
   // ── Social ──
   handle(IPC.socialPublish, (input) => publishPost(input as PublishPostInput))
   handle(IPC.socialHistory, () => listPostHistory())
@@ -255,6 +268,12 @@ export function registerAutomationIpc(): void {
   handle(IPC.tabClickerListTabs, (endpoint) => listTabClickerTabs(endpoint as string))
   handle(IPC.tabClickerPickPoint, (endpoint, tabIndex, tabUrl) =>
     pickTabClickerPoint(endpoint as string, tabIndex as number, tabUrl as string | undefined)
+  )
+  handle(IPC.tabClickerScreenshot, (endpoint, tabIndex, tabUrl) =>
+    screenshotTab(endpoint as string, tabIndex as number, tabUrl as string | undefined)
+  )
+  handle(IPC.tabClickerOpenPage, (endpoint, url) =>
+    openTabClickerPage(endpoint as string, url as string)
   )
   handle(IPC.tabClickerLaunch, (port) => launchTabClickerBrowser((port as number) ?? 9222))
   handle(IPC.tabClickerStart, (config) => startTabClicker(config as TabClickerConfig))

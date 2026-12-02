@@ -182,6 +182,19 @@ export function initSettingsPanel({ onClearAll } = {}) {
     });
   }
 
+  // Screenshots: compact JPEG by default, lossless PNG on request.
+  const captureJpg = $("settingCaptureJpg");
+  if (captureJpg) {
+    captureJpg.checked = settings.captureFormat !== "png";
+    captureJpg.addEventListener("change", () => {
+      settings.captureFormat = captureJpg.checked ? "jpg" : "png";
+      saveCfg();
+      toast(captureJpg.checked
+        ? "New screenshots save as compact JPEG"
+        : "New screenshots save as lossless PNG");
+    });
+  }
+
   const btnClearAll = $("btnClearAll");
   if (btnClearAll) btnClearAll.addEventListener("click", async function () {
     const ok = await confirmDialog({

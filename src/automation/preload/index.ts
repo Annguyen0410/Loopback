@@ -18,6 +18,7 @@ import type {
   LeetCodeDaily,
   NotificationItem,
   PostRecord,
+  PomodoroStatus,
   PresetFileResult,
   PromptForgeChatInput,
   PromptForgeEnhanceInput,
@@ -35,6 +36,7 @@ import type {
   RemoteInfo,
   RunAutomationInput,
   TabClickerConfig,
+  TabClickerScreenshot,
   TabClickerStatus,
   TabClickerTab,
   TaskInfo,
@@ -112,6 +114,13 @@ const api = {
     getDaily: (): Promise<IpcResult<LeetCodeDaily>> => ipcRenderer.invoke(IPC.leetcodeGetDaily),
     checkNow: (): Promise<IpcResult<LeetCodeCheckResult>> => ipcRenderer.invoke(IPC.leetcodeCheckNow)
   },
+  pomodoro: {
+    status: (): Promise<IpcResult<PomodoroStatus>> => ipcRenderer.invoke(IPC.pomodoroStatus),
+    start: (): Promise<IpcResult<PomodoroStatus>> => ipcRenderer.invoke(IPC.pomodoroStart),
+    pause: (): Promise<IpcResult<PomodoroStatus>> => ipcRenderer.invoke(IPC.pomodoroPause),
+    reset: (): Promise<IpcResult<PomodoroStatus>> => ipcRenderer.invoke(IPC.pomodoroReset),
+    skip: (): Promise<IpcResult<PomodoroStatus>> => ipcRenderer.invoke(IPC.pomodoroSkip)
+  },
   social: {
     publish: (input: PublishPostInput): Promise<IpcResult<PostRecord>> =>
       ipcRenderer.invoke(IPC.socialPublish, input),
@@ -182,6 +191,10 @@ const api = {
       ipcRenderer.invoke(IPC.tabClickerListTabs, endpoint),
     pickPoint: (endpoint: string, tabIndex: number, tabUrl?: string): Promise<IpcResult<{ x: number; y: number }>> =>
       ipcRenderer.invoke(IPC.tabClickerPickPoint, endpoint, tabIndex, tabUrl),
+    screenshot: (endpoint: string, tabIndex: number, tabUrl?: string): Promise<IpcResult<TabClickerScreenshot>> =>
+      ipcRenderer.invoke(IPC.tabClickerScreenshot, endpoint, tabIndex, tabUrl),
+    openPage: (endpoint: string, url: string): Promise<IpcResult<{ url: string }>> =>
+      ipcRenderer.invoke(IPC.tabClickerOpenPage, endpoint, url),
     launch: (port?: number): Promise<IpcResult<{ endpoint: string; browser: string }>> =>
       ipcRenderer.invoke(IPC.tabClickerLaunch, port),
     start: (config: TabClickerConfig): Promise<IpcResult<TabClickerStatus>> =>

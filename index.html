@@ -417,6 +417,14 @@
           <div class="settings-hint">Keeps the floating window, HUD and camera preview out of the video. Drag the camera preview to move the bubble in the recording; double-click it to resize. Switch this off if the bubble ever turns black while recording.</div>
         </div>
         <div class="settings-group">
+          <label class="settings-label">Screenshots</label>
+          <div class="settings-row">
+            <span>Compact captures (JPEG)</span>
+            <label class="toggle"><input type="checkbox" id="settingCaptureJpg"><span class="toggle-slider"></span></label>
+          </div>
+          <div class="settings-hint">Saves new screenshots as JPEG (about 70% smaller on disk — screenshots carry no transparency). Turn off to keep lossless PNG. Existing captures are never re-encoded.</div>
+        </div>
+        <div class="settings-group">
           <label class="settings-label">Data</label>
           <div class="settings-row btns">
             <button class="btn-secondary" id="btnExport">Export backup</button>

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loopback — Resource Audit & Roadmap</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, system-ui, sans-serif); color: var(--foreground); background: transparent; }
+  .wrap { padding: 0 4px 28px; }
+  h1 { font-size: 20px; margin: 8px 0 2px; }
+  .sub { color: var(--muted-foreground); font-size: 12.5px; margin: 0 0 14px; line-height: 1.55; }
+  .sub code, td code { font-family: var(--font-mono, monospace); font-size: 11px; background: var(--code-background); padding: 1px 4px; border-radius: 4px; }
+
+  .stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+  .stat { background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; min-width: 120px; }
+  .stat b { display: block; font-size: 19px; line-height: 1.25; }
+  .stat span { font-size: 10.5px; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: .05em; }
+
+  h2 { font-size: 15px; margin: 24px 0 4px; }
+  .note { color: var(--muted-foreground); font-size: 11.5px; line-height: 1.6; margin: 0 0 12px; }
+
+  .bars { background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .bar-row { display: grid; grid-template-columns: 200px 1fr 72px; gap: 10px; align-items: center; padding: 5px 0; font-size: 12px; }
+  .bar-row .name { font-family: var(--font-mono, monospace); font-size: 11px; word-break: break-all; }
+  .bar-track { height: 14px; background: var(--secondary); border-radius: 7px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 7px; background: var(--c, var(--chart-1)); }
+  .bar-val { text-align: right; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+
+  table.road { border-collapse: collapse; width: 100%; font-size: 12px; }
+  table.road th, table.road td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.5; }
+  table.road th { color: var(--muted-foreground); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+  .chip { display: inline-block; font-size: 10px; padding: 1.5px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+  .hi   { background: var(--success-surface, rgba(60,160,100,.16)); color: var(--success, #3faa6c); border-color: currentColor; }
+  .mid  { background: var(--warning-surface, rgba(200,150,40,.14)); color: var(--warning, #c8963c); border-color: currentColor; }
+  .low  { background: var(--secondary); color: var(--muted-foreground); }
+  .grp td { background: color-mix(in srgb, var(--card) 60%, var(--secondary)); font-weight: 600; font-size: 11.5px; letter-spacing: .03em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .risk-low { color: var(--success, #3faa6c); }
+  .risk-mid { color: var(--warning, #c8963c); }
+  .risk-high { color: var(--destructive, #d55e4e); }
+
+  .win-model { background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; font-size: 12px; line-height: 1.7; }
+  .win-model code { font-family: var(--font-mono, monospace); font-size: 11px; background: var(--code-background); padding: 1px 4px; border-radius: 4px; }
+
+  @media (max-width: 720px) {
+    .bar-row { grid-template-columns: 120px 1fr 60px; }
+    table.road { font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Loopback — Resource Audit &amp; Roadmap tối ưu</h1>
+  <p class="sub">
+    Toàn bộ con số dưới đây là <b>đo thật trên máy này</b> (đĩa: <code>%APPDATA%\messenger-self-chat</code>,
+    <code>dist/</code>, <code>.backup/</code>; runtime: đọc code path thật). Mục tiêu:
+    RAM/VRAM thấp nhất có thể, đĩa gọn, nhưng thao tác phải nhanh hơn — không phải cắt bừa.
+  </p>
+
+  <div class="stats">
+    <div class="stat"><b>~274 MB</b><span>user data hiện tại</span></div>
+    <div class="stat"><b>205 MB</b><span>browser-profiles (cache)</span></div>
+    <div class="stat"><b>660 MB</b><span>dist/ build output</span></div>
+    <div class="stat"><b>2</b><span>cửa sổ sống khi idle</span></div>
+    <div class="stat"><b>14 KB</b><span>messages.json (chưa phình)</span></div>
+  </div>
+
+  <h2>Đĩa đang đi đâu (đo bằng <code>du</code>)</h2>
+  <p class="note">Thanh cam = có thể cắt an toàn hoặc cắt theo tuỳ chọn; thanh xám = archive do anh quyết định.</p>
+  <div class="bars" id="diskBars"></div>
+
+  <h2>Mô hình RAM runtime</h2>
+  <div class="win-model">
+    <b>Khi idle</b> (không mở gì): <code>main process</code> (Electron + SQLite vault + scheduler + remote server +
+    PromptForge watcher của TaskOrbit — tất cả chạy trong main) + <code>chat window</code> + <code>PiP bubble</code>
+    + 1 GPU process.<br>
+    <b>Điểm phì:</b> cửa sổ PiP load <b>nguyên app</b> — <code>window.api.load()</code> toàn bộ lịch sử +
+    <code>render(true)</code> dựng full DOM + init voice/capture/gallery
+    (<code>src/renderer/main.js:445-490</code>), trong khi bubble mặc định <b>collapsed cả ngày</b>
+    (<code>styles.css:606</code> ẩn <code>.app</code>). Mỗi tin nhắn ảnh là một <code>&lt;img&gt;</code> decode
+    trong DOM ẩn.<br>
+    <b>CPU:</b> mọi thay đổi (gửi/sửa/react) gọi <code>render()</code> = <code>msgs.innerHTML = ""</code>
+    rồi dựng lại TOÀN BỘ bubble (<code>src/renderer/messages.js:208</code>), rồi save toàn bộ state qua IPC,
+    rồi mỗi cửa sổ nhận broadcast lại render full lần nữa.
+  </div>
+
+  <h2>Kết quả đo trước/sau (1/12/2026 — đã làm nhóm A + B1 + B3)</h2>
+  <p class="note">Điều kiện đo: lịch sử giả 600 tin (120 ảnh) seed bằng <code>scripts/seed-profile.cjs</code>,
+    đo bằng <code>scripts/memory-probe.cjs</code> (cùng kịch bản, cùng probe, lặp được).</p>
+  <table class="road" style="margin-bottom:6px">
+    <tr><th>Chỉ số</th><th>Trước</th><th>Sau</th><th>Thay đổi</th></tr>
+    <tr><td>PiP bar — DOM nodes (cửa sổ sống thường trực)</td><td class="num">5.622</td><td class="num">701</td><td><span class="chip hi">−87% (bubbles 201 → 0 khi collapsed)</span></td></tr>
+    <tr><td>PiP bar — RSS renderer</td><td class="num">125 MB</td><td class="num">94 MB</td><td><span class="chip hi">−25%</span></td></tr>
+    <tr><td>RAM tổng — kịch bản <code>--autostart</code> (bar + tray, dùng cả ngày)</td><td class="num">591 MB</td><td class="num">539 MB</td><td><span class="chip hi">−52 MB</span></td></tr>
+    <tr><td>RAM tổng — kịch bản desktop (chat + bar)</td><td class="num">901 MB</td><td class="num">874 MB</td><td><span class="chip hi">−27 MB</span></td></tr>
+    <tr><td><code>automation/browser-profiles</code> trên đĩa</td><td class="num">205 MB</td><td class="num">67 MB</td><td><span class="chip hi">−67% (giữ login, extensions, IndexedDB)</span></td></tr>
+    <tr><td><code>dist/</code> build output</td><td class="num">660 MB</td><td class="num">285 MB</td><td><span class="chip hi">−375 MB (giữ installer)</span></td></tr>
+    <tr><td>Boot (2 cửa sổ sẵn sàng)</td><td class="num">~0,84 s</td><td class="num">~0,78 s</td><td><span class="chip low">xấp xỉ — lãi chính là RAM/DOM</span></td></tr>
+    <tr><td>Kiểm chứng</td><td colspan="3">Unit 1951/1951 pass · typecheck sạch · automation smoke PASS · monitor 58/58 · piptest + 2 check lazy-DOM mới · chỉ còn fail có sẵn (magenta piptest / sidebar uitest — xác minh fail y hệt trên HEAD, không phải hồi quy)</td></tr>
+  </table>
+
+  <h2>Roadmap ưu tiên</h2>
+  <table class="road">
+    <tr><th style="width:26%">Hạng mục</th><th>Bằng chứng</th><th style="width:11%">Tác động</th><th style="width:9%">Effort</th><th style="width:9%">Rủi ro</th></tr>
+
+    <tr class="grp"><td colspan="5">A · Giảm RAM/VRAM ngay — không đổi hành vi người dùng</td></tr>
+    <tr>
+      <td><b>A1.</b> PiP lazy render</td>
+      <td>Bubble collapsed mặc định nhưng init full app + full DOM lịch sử (<code>src/renderer/main.js:445-490</code>, <code>styles.css:606</code>). Chỉ dựng DOM khi expand lần đầu.</td>
+      <td><span class="chip hi">cao</span></td><td>1-2 giờ</td><td class="risk-low">thấp</td>
+    </tr>
+    <tr>
+      <td><b>A2.</b> <code>spellcheck: false</code> cho chat + monitor window</td>
+      <td>5 window khác đã tắt sẵn (<code>main.js:517,1057,1215,1791</code>, <code>automation-window.js:141</code>); chat/monitor thì chưa → mỗi renderer giữ dictionary spellcheck.</td>
+      <td><span class="chip mid">trung bình</span></td><td>5 phút</td><td class="risk-low">thấp</td>
+    </tr>
+    <tr>
+      <td><b>A3.</b> Leaflet tile cache: <code>keepBuffer:1, maxCache:64, updateWhenIdle</code></td>
+      <td>Tile layer dùng default cache 250 tile (<code>src/monitor/map-engine.js:45</code>); kéo map là giữ tile cũ trong RAM + layer GPU.</td>
+      <td><span class="chip mid">trung bình</span></td><td>15 phút</td><td class="risk-low">thấp</td>
+    </tr>
+    <tr>
+      <td><b>A4.</b> Đo baseline trước/sau bằng <code>process.memoryUsage()</code> + task manager</td>
+      <td>Chưa có số RAM “trước” thì không chứng minh được “sau”.</td>
+      <td><span class="chip low">nền</span></td><td>30 phút</td><td class="risk-low">thấp</td>
+    </tr>
+
+    <tr class="grp"><td colspan="5">B · Giảm GB trên đĩa</td></tr>
+    <tr>
+      <td><b>B1.</b> Kẹp cache Chromium profile + dọn <code>Cache/Code Cache</code> định kỳ, giữ login/cookie</td>
+      <td><code>automation/browser-profiles</code> = <b>205 MB</b>; <code>launchPersistentContext</code> không giới hạn cache (<code>browser-checkin.ts:81</code>).</td>
+      <td><span class="chip hi">cao</span> 205→~40 MB</td><td>1 giờ</td><td class="risk-mid">trung bình</td>
+    </tr>
+    <tr>
+      <td><b>B2.</b> Capture mặc định JPEG/WebP thay PNG (tuỳ chọn trong Settings)</td>
+      <td>Ảnh chụp màn hình full-res lưu <code>.png</code> (<code>main.js:677</code>) → <code>captures/</code> 47 MB. JPEG q0.85 ≈ −70% dung lượng, ảnh chụp không cần alpha.</td>
+      <td><span class="chip hi">cao</span> 47→~15 MB</td><td>1-2 giờ</td><td class="risk-mid">đổi định dạng dữ liệu</td>
+    </tr>
+    <tr>
+      <td><b>B3.</b> Dọn <code>dist/</code> sau khi đóng gói (giữ installer, bỏ win-unpacked)</td>
+      <td><code>dist/</code> = <b>660 MB</b> build output tái tạo được bằng <code>npm run build</code>.</td>
+      <td><span class="chip hi">cao</span> −500 MB</td><td>10 phút</td><td class="risk-low">thấp</td>
+    </tr>
+    <tr>
+      <td><b>B4.</b> <code>.backup/</code> 160 MB</td>
+      <td>Archive TaskOrbit cũ — theo <code>docs/ARCHITECTURE.md</code> app và test không được đụng; xoá là quyết định dữ liệu của anh.</td>
+      <td><span class="chip mid">tuỳ anh</span></td><td>—</td><td class="risk-high">mất dữ liệu archive</td>
+    </tr>
+
+    <tr class="grp"><td colspan="5">C · Tăng hiệu năng (CPU / độ mượt) — refactor có kiểm thử</td></tr>
+    <tr>
+      <td><b>C1.</b> Render tăng dần: append 1 bubble khi gửi, full rebuild chỉ khi edit/delete/theme</td>
+      <td><code>render()</code> = <code>innerHTML=""</code> + dựng lại toàn bộ (<code>messages.js:208</code>); mỗi ảnh bị decode lại; broadcast cross-window render full thêm lần nữa.</td>
+      <td><span class="chip hi">cao</span></td><td>3-5 giờ</td><td class="risk-mid">trung bình</td>
+    </tr>
+    <tr>
+      <td><b>C2.</b> Save delta (append/update 1 msg) thay vì gửi toàn bộ state + debounce broadcast</td>
+      <td>Mỗi lần gửi/react là <code>api.save(state)</code> full document qua IPC, main clone + stringify cả doc (<code>store.js:38,95</code>).</td>
+      <td><span class="chip mid">trung bình</span> (lớn khi history dài)</td><td>4-6 giờ</td><td class="risk-mid">trung bình</td>
+    </tr>
+    <tr>
+      <td><b>C3.</b> <code>loading="lazy"</code> + <code>content-visibility:auto</code> cho bubble; thumbnail ảnh</td>
+      <td>Ảnh đính kèm render full-size ngay trong list.</td>
+      <td><span class="chip mid">trung bình</span></td><td>2 giờ</td><td class="risk-low">thấp</td>
+    </tr>
+
+    <tr class="grp"><td colspan="5">D · Nâng cấp kiến trúc (làm sau, khi cần)</td></tr>
+    <tr>
+      <td><b>D1.</b> Đưa services TaskOrbit ra <code>utilityProcess</code> riêng</td>
+      <td>SQLite + scheduler + remote server + watcher đang sống trong main process — nặng thì UI giật theo.</td>
+      <td><span class="chip mid">trung bình</span></td><td>1-2 ngày</td><td class="risk-mid">trung bình</td>
+    </tr>
+    <tr>
+      <td><b>D2.</b> Virtualize message list khi history &gt; ~500 bubble</td>
+      <td>Chưa cần — <code>messages.json</code> mới 14 KB; làm trước sẽ thêm complexity vô ích.</td>
+      <td><span class="chip low">chờ cần</span></td><td>—</td><td class="risk-low">—</td>
+    </tr>
+  </table>
+
+  <p class="note" style="margin-top:16px">
+    <b>Thứ tự đề nghị:</b> A4 (đo baseline) → A1 + A2 + A3 + B3 (an toàn, thấy ngay) → B1 → B2 → C1.
+    A/B nhóm đầu không đổi một bit hành vi người dùng ngoài việc bớt đỏ chân chính tả ở ô soạn thảo (A2)
+    và dọn file build tái tạo được (B3). C1 là khoản “hiệu năng tăng” rõ nhất khi lịch sử chat dài ra.
+  </p>
+</div>
+
+<script>
+const DISK = [
+  { name: "dist/ (build output)", mb: 660, color: "#e69f00", note: "tái tạo được" },
+  { name: "automation/browser-profiles", mb: 205, color: "#e69f00", note: "cache Chromium" },
+  { name: ".backup/ (archive)", mb: 160, color: "#9a9a9a", note: "anh quyết định" },
+  { name: "captures/ (PNG full-res)", mb: 47, color: "#e69f00", note: "đổi định dạng" },
+  { name: "Cache (HTTP cache)", mb: 19, color: "#9a9a9a", note: "Electron tự quản" },
+  { name: "files/ (đính kèm)", mb: 1.5, color: "#009e73", note: "đã gọn" },
+  { name: "messages.json", mb: 0.014, color: "#009e73", note: "chưa phình" },
+];
+const max = Math.max(...DISK.map(d => d.mb));
+document.getElementById("diskBars").innerHTML = DISK.map(d => `
+  <div class="bar-row">
+    <div class="name">${d.name}<br><span style="color:var(--muted-foreground);font-size:10px">${d.note}</span></div>
+    <div class="bar-track"><div class="bar-fill" style="--c:${d.color};width:${Math.max(1.2, d.mb / max * 100)}%"></div></div>
+    <div class="bar-val">${d.mb < 1 ? "&lt;1" : d.mb} MB</div>
+  </div>`).join("");
+</script>
+</body>
+</html>

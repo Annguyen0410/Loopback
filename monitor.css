@@ -204,6 +204,46 @@ input,select{font-family:inherit}
 .kpi-row .moon-illum{font-size:9px}
 .kpi-row .tl-badge{font-size:11px;padding:3px 9px}
 
+/* ===== ONE STATUS DECK — all right-column widgets merged into one collapsible section ===== */
+.deck{
+  flex-shrink:0;display:flex;flex-direction:column;overflow:hidden;pointer-events:auto;
+  background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  box-shadow:0 4px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.03);
+}
+.deck-head{
+  display:flex;align-items:center;gap:8px;flex-shrink:0;
+  padding:10px 13px;cursor:pointer;user-select:none;
+  border-bottom:1px solid var(--border-soft);background:rgba(255,255,255,.02);
+}
+.deck-head:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.deck.collapsed .deck-head{border-bottom:none}
+.deck-title{font-size:10px;font-weight:800;letter-spacing:2.5px;color:var(--accent)}
+.deck-toggle{margin-left:auto;color:var(--text-dim);font-size:11px;line-height:1;transition:transform .18s ease}
+.deck.collapsed .deck-toggle{transform:rotate(-90deg)}
+.deck-body{display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:thin}
+.deck.collapsed .deck-body{display:none}
+
+/* widgets inside the deck are sections of one panel, not standalone cards */
+.deck .widget{
+  position:static;flex-shrink:0;pointer-events:auto;
+  background:transparent;border:none;border-radius:0;box-shadow:none;
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+.deck .panel{padding:11px 13px;border-bottom:1px solid var(--border-soft)}
+.deck .panel:last-child{border-bottom:none}
+.deck .kpi-row{gap:7px;padding:10px 13px;border-bottom:1px solid var(--border-soft)}
+.deck .kpi-row .widget{
+  background:var(--bg-elevated);border:1px solid var(--border-soft);
+  border-radius:8px;padding:8px 10px;overflow:hidden;
+}
+/* widgets hidden from the WIDGETS menu still restore as tidy chips inside the deck */
+.deck .widget-collapsed{
+  display:inline-flex;align-self:flex-start;
+  margin:6px 13px;padding:3px 10px;
+  background:var(--bg-elevated);border:1px dashed var(--border);border-radius:20px;
+}
+
 /* ===== UNIFIED PANEL HEADERS ===== */
 .panel-head{
   font-size:10px;font-weight:700;letter-spacing:2.5px;
@@ -918,6 +958,9 @@ select.route-input{cursor:pointer}
 
 /* ===== KPI BADGES ===== */
 .kpi{display:flex;flex-direction:column;justify-content:center;min-height:62px}
+
+/* NASA city lights: blend so the base map's borders/labels stay visible, and never eat map clicks */
+.city-lights-layer{mix-blend-mode:screen;pointer-events:none}
 
 /* ===== LEAFLET OVERRIDES ===== */
 .leaflet-popup-content-wrapper{
