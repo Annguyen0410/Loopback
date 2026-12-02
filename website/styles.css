@@ -75,7 +75,7 @@
     letter-spacing: -0.035em;
   }
   h1 em {
-    font-style: italic;
+    font-style: normal;
     text-decoration: underline;
     text-decoration-thickness: 1px;
     text-underline-offset: 0.14em;
@@ -191,7 +191,7 @@
     display: flex; align-items: center; gap: 0.8rem;
     font-family: var(--font-mono);
     font-size: 0.7rem; font-weight: 500;
-    letter-spacing: 0.19em; text-transform: uppercase;
+    letter-spacing: 0.02em;
     color: var(--dim);
   }
   .eyebrow::after {
@@ -308,7 +308,7 @@
   .facts > div { min-inline-size: 0; }
   .facts dt {
     font-family: var(--font-mono); font-size: 0.68rem;
-    letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim);
+    letter-spacing: 0.02em; color: var(--dim);
   }
   .facts dd { margin: 0.15rem 0 0; font-size: 0.92rem; color: var(--text); overflow-wrap: anywhere; }
   .facts code { background: none; padding: 0; font-size: 0.78rem; color: var(--muted); }
@@ -338,11 +338,6 @@
   .plate figcaption > span:first-child { color: var(--signal); flex: none; }
 
   .hero-plate { isolation: isolate; }
-  .hero-plate::before {
-    content: ""; position: absolute; inset: -12% 0 -8% -18%;
-    background: radial-gradient(60% 55% at 66% 40%, color-mix(in oklab, var(--signal) 17%, transparent), transparent 72%);
-    filter: blur(28px); z-index: -1;
-  }
   .hero-bar {
     position: absolute;
     inset-block-start: 12%; inset-inline-start: -1.1rem;
@@ -390,8 +385,8 @@
     position: sticky; inset-block-start: 6rem;
   }
   .data-title {
-    font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.16em;
-    text-transform: uppercase; color: var(--dim);
+    font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.02em;
+    color: var(--dim);
   }
   .tree {
     margin-block-start: 1rem; overflow-x: auto;
@@ -469,8 +464,8 @@
   .segment button[aria-pressed="true"] { background: var(--paper); color: var(--ink-text); font-weight: 600; }
   .demo-label { font-size: 0.8rem; color: var(--dim); display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
   .demo-label span {
-    font-family: var(--font-mono); font-size: 0.64rem; letter-spacing: 0.14em;
-    text-transform: uppercase; color: var(--signal);
+    font-family: var(--font-mono); font-size: 0.64rem; letter-spacing: 0.02em;
+    color: var(--signal);
   }
 
   /* themes */
@@ -646,8 +641,8 @@
     background: color-mix(in oklab, var(--ink-text) 4%, transparent);
   }
   .callout-title {
-    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.16em;
-    text-transform: uppercase; color: color-mix(in oklab, var(--ink-text) 60%, transparent);
+    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.02em;
+    color: color-mix(in oklab, var(--ink-text) 60%, transparent);
     margin-block-end: 0.6rem;
   }
   .callout p:last-child { color: var(--ink-text); font-size: clamp(1rem, 1.3vw, 1.1rem); max-width: 74ch; }
@@ -756,8 +751,8 @@
     border-color: var(--line-soft);
   }
   .download-kicker {
-    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.14em;
-    text-transform: uppercase; color: var(--signal);
+    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.02em;
+    color: var(--signal);
   }
   .download-card p { color: var(--muted); font-size: 0.94rem; }
   .download-card h3 { font-size: 1.25rem; font-weight: 400; font-family: var(--font-display); letter-spacing: -0.015em; }
@@ -797,8 +792,8 @@
   .foot-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; }
   .foot-nav > div { display: grid; gap: 0.5rem; align-content: start; }
   .foot-head {
-    font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.14em;
-    text-transform: uppercase; color: var(--dim); margin-block-end: 0.2rem;
+    font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.02em;
+    color: var(--dim); margin-block-end: 0.2rem;
   }
   .foot-nav a { font-size: 0.87rem; color: var(--muted); inline-size: max-content; }
   .foot-nav a:hover { color: var(--text); }

@@ -22,10 +22,10 @@
 <meta name="twitter:image" content="__SITE_URL__/assets/og.jpg">
 <link rel="canonical" href="__SITE_URL__/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'sha256-mf56ythjgVVy4vjWEOnfQ3/kX8FZLojSBEdw7E2M+cw='; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'sha256-Q1b2iqXpWLyYqXBZg5733EE0dwvV8p34simBnzkcndI='; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="main.js"></script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Loopback","applicationCategory":"ProductivityApplication","applicationSubCategory":"Notes and messaging","operatingSystem":"Windows 10, Windows 11","softwareVersion":"1.9.13","license":"https://opensource.org/license/mit","isAccessibleForFree":true,"codeRepository":"https://github.com/Annguyen0410/Loopback","description":"A private desktop chat with yourself: local-first notes, file attachments, voice messages, screenshots, screen recordings, a floating always-on-top bar, and optional world-monitor and automation workspaces.","featureList":["Chat with yourself","Local-first JSON storage","File attachments","Voice messages","16 chat themes","Floating always-on-top bar","Screenshots with a review card","Screen recording with camera","Media library","World Monitor workspace","TaskOrbit automation workspace"]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Loopback","applicationCategory":"ProductivityApplication","applicationSubCategory":"Notes and messaging","operatingSystem":"Windows 10, Windows 11","softwareVersion":"1.9.16","license":"https://opensource.org/license/mit","isAccessibleForFree":true,"codeRepository":"https://github.com/Annguyen0410/Loopback","description":"A private desktop chat with yourself: local-first notes, file attachments, voice messages, screenshots, screen recordings, a floating always-on-top bar, and optional world-monitor and automation workspaces.","featureList":["Chat with yourself","Local-first JSON storage","File attachments","Voice messages","16 chat themes","Floating always-on-top bar","Screenshots with a review card","Screen recording with camera","Media library","World Monitor workspace","TaskOrbit automation workspace"]}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -76,7 +76,7 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow">Loopback 1.9.10 · Windows 10 &amp; 11 · MIT</p>
+        <p class="eyebrow">Loopback 1.9.16 · Windows 10 &amp; 11 · MIT</p>
         <h1 id="hero-title">Everything you say to yourself <em>comes back.</em></h1>
         <p class="lede">
           A desktop room with one occupant. Write a note, drop a file, record a thought out loud,
@@ -481,29 +481,29 @@
     </div>
     <div class="download-grid">
       <div class="download-card">
-        <p class="download-kicker">Windows 10 &amp; 11 · NSIS</p>
-        <h3>Build the installer</h3>
-        <p>Clone the repository, install dependencies, and let electron-builder produce the setup
-          executable. Your notes live outside the install folder, so reinstalling never touches them.</p>
-        <pre class="code"><code>git clone https://github.com/Annguyen0410/Loopback.git
-cd Loopback
-npm install
-npm run build
-# → dist\Loopback Setup 1.9.10.exe</code></pre>
+        <p class="download-kicker">Windows 10 &amp; 11 · NSIS installer</p>
+        <h3>Download Loopback 1.9.16</h3>
+        <p>The setup executable from the latest release. It installs per user with Start-menu and
+          desktop shortcuts, and updates an existing copy in place — your notes live outside the
+          install folder, so reinstalling never touches them.</p>
+        <pre class="code"><code>Loopback Setup 1.9.16.exe   · 102 MB</code></pre>
         <div class="download-actions">
-          <a class="btn" href="https://github.com/Annguyen0410/Loopback" target="_blank" rel="noopener noreferrer">Repository <span aria-hidden="true">↗</span></a>
-          <a class="btn btn-ghost" href="https://github.com/Annguyen0410/Loopback/releases" target="_blank" rel="noopener noreferrer">Releases <span aria-hidden="true">↗</span></a>
+          <a class="btn" href="https://github.com/Annguyen0410/Loopback/releases/download/desktop-v1.9.16/Loopback.Setup.1.9.16.exe" target="_blank" rel="noopener noreferrer">Download the installer <span aria-hidden="true">↗</span></a>
+          <a class="btn btn-ghost" href="https://github.com/Annguyen0410/Loopback/releases" target="_blank" rel="noopener noreferrer">All releases <span aria-hidden="true">↗</span></a>
         </div>
         <p class="fineprint">
-          No binary is hosted on this page. The Releases page is the only place a published build
-          would appear; if it is empty, build from source as shown above.
+          Every published build is produced from this repository by <code>npm run build</code> and
+          published on GitHub Releases. Prefer to read the source first — building it yourself is below.
         </p>
       </div>
       <div class="download-card download-card-quiet">
         <p class="download-kicker">Run from source</p>
-        <h3>Try it without installing</h3>
-        <p>The app runs straight from the checkout — no installer, no build step:</p>
-        <pre class="code"><code>npm start
+        <h3>Build it yourself</h3>
+        <p>The app runs straight from the checkout — no installer needed:</p>
+        <pre class="code"><code>git clone https://github.com/Annguyen0410/Loopback.git
+cd Loopback
+npm install
+npm start
 # the E2E suites use throwaway profiles:
 npm run test:e2e</code></pre>
         <h3 class="mt">Check what you are trusting</h3>
@@ -527,7 +527,7 @@ npm run test:e2e</code></pre>
       </svg>
       <div>
         <p class="foot-name">Loopback</p>
-        <p class="foot-note">A private chat with yourself. Version 1.9.10.</p>
+        <p class="foot-note">A private chat with yourself. Version 1.9.16.</p>
       </div>
     </div>
     <nav class="foot-nav" aria-label="Footer">
