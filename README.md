@@ -11,6 +11,8 @@ screen recordings, local-first, in a desktop window that looks like a chat app.
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078d4)](https://github.com/Annguyen0410/Loopback/releases/latest)
 [![No account](https://img.shields.io/badge/account-none%20%C2%B7%20no%20sync-2ea44f)](#where-data-lives)
+[![CI](https://github.com/Annguyen0410/Loopback/actions/workflows/ci.yml/badge.svg)](https://github.com/Annguyen0410/Loopback/actions/workflows/ci.yml)
+[![Website](https://github.com/Annguyen0410/Loopback/actions/workflows/pages.yml/badge.svg)](https://github.com/Annguyen0410/Loopback/actions/workflows/pages.yml)
 
 [**Download for Windows**](https://github.com/Annguyen0410/Loopback/releases/latest) &nbsp;&middot;&nbsp; [**Website**](https://annguyen0410.github.io/Loopback/) &nbsp;&middot;&nbsp; [Features](#features) &nbsp;&middot;&nbsp; [Where data lives](#where-data-lives)
 
@@ -34,132 +36,34 @@ with Meta's "Messenger" and read like a half-finished feature).</sub>
 
 ---
 
+---
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [Features](#features)
+3. [Website](#website)
+4. [Automation workspace](#automation-workspace)
+5. [Build & update the desktop app](#build--update-the-desktop-app)
+6. [Network and the hidden workspace](#network-and-the-hidden-workspace)
+7. [Where data lives](#where-data-lives)
+8. [Project layout](#project-layout)
+9. [Tests](#tests)
+10. [Notes](#notes)
+11. [License](#license)
+
+---
+
 ## Quick start
 
 ```bash
-# from the project folder (e.g. D:\Code folder\Messenger)
+# from the project folder
 npm install        # first time only — pulls Electron (~90MB)
 npm start          # launch the desktop app
 ```
 
 That opens the Loopback window. Type into the bottom input and hit
 **Enter** to drop a note.
-
-## Website
-
-The public product site lives in `website/` and is a **separate static product**:
-its own `package.json`, no runtime dependencies and no shared code with the
-Electron app. `build.files` is an explicit allowlist, so nothing under
-`website/` is ever packaged into the installer.
-
-```bash
-cd website
-npm run dev        # http://127.0.0.1:4173
-npm run build      # dist/ + sitemap.xml, then the integrity check
-npm run preview    # serve dist/
-```
-
-The product screenshots on the site are captured from the real running app, not
-drawn by hand. Re-run `npx electron scripts/website-shots.cjs` (from the project
-root, throwaway profile) after changing the UI. Details, deployment notes and
-the design/technology decisions are in [website/README.md](website/README.md).
-
-## Automation workspace
-
-Loopback now includes the TaskOrbit automation suite in the same app: dashboard,
-daily routine, credential vault, providers/OpenCode, auto click & key presser,
-tab auto click, PromptForge, auto post, notifications/watchers, scheduler and
-phone control. Open it from the **Automation** button in the chat rail or from
-**Tray → Automation → Open Automation**.
-
-It uses its own window and its own SQLite database under
-`%APPDATA%\messenger-self-chat\automation`, so the chat history, attachments,
-voice notes and captures are untouched. Closing that window does not quit
-Loopback; the tray menu keeps the scheduler and phone server available.
-
-```bash
-npm run build:automation   # rebuild the workspace UI + main bundle
-npx electron tests/automation-app-smoke.cjs   # real window/IPC/DB smoke test
-```
-
-If an old TaskOrbit installation is found, its vault is copied on first launch
-(source left untouched). Browser profiles are not copied automatically.
-
----
-
-The app also has a **hidden workspace** for the person who knows how to open it.
-It is deliberately not listed in the rail, the tray, the settings or the bubble,
-and this README does not describe the way in. It is an experience secret, not a
-security boundary: the source is public, so it keeps the workspace out of the
-way rather than protecting it.
-
----
-
-## Build & update the desktop app
-
-The project is already an Electron app — `npm start` runs it directly. When
-you change code, **rebuild + reinstall** to update the installed copy:
-
-```bash
-npm run build      # electron-builder → creates the installer in dist/
-```
-
-A build also creates a `dist/win-unpacked/` folder (a few hundred MB). It is
-only needed for debugging — delete it after building to save space.
-
-Outputs in `dist/`:
-
-| File | Purpose |
-| --- | --- |
-| `Loopback Setup <ver>.exe` | NSIS installer — installs with Start-menu + desktop shortcuts |
-
-The Windows build target is **NSIS only** now. The old portable wrapper
-self-extracted into `%TEMP%\loopback-portable`, so launching it while the app
-was already running could overwrite the live app files. Use the installed build
-for daily use; it is also the target that `npm run build` produces.
-
-**Update an existing install:**
-
-```powershell
-# from PowerShell, inside the project folder:
-& ".\dist\Loopback Setup <ver>.exe"
-
-# silently (no UI) — e.g. from a script:
-Start-Process ".\dist\Loopback Setup <ver>.exe" -ArgumentList "/S" -Wait
-```
-
-From **Git Bash** the `/S` switch is path-mangled, so pass it as `//S` (or run
-with `MSYS2_ARG_CONV_EXCL='*'`). Only one setup instance can run at a time: if an
-earlier one is still alive the next launch exits with code `2`, so close the app
-and any leftover *Loopback Setup* process first — then check
-`(Get-Item "$env:LOCALAPPDATA\Programs\Loopback\Loopback.exe").VersionInfo.ProductVersion`
-to confirm, and delete `dist\Loopback*<old version>*` afterwards.
-
-For the **same** `appId` the installer **overwrites the old version in place**
-(same shortcut, same folder). v1.3.9 changed the `appId` for the rename, so that
-one jump needs the old *Messenger Self-Chat* install uninstalled first —
-electron-builder treats a different `appId` as a different app and would install
-side by side. Your data is **never touched** by install/uninstall: notes live in
-`%APPDATA%\messenger-self-chat`, outside the app folder. The data folder keeps
-that legacy name on purpose — it follows the `name` field in `package.json`, not
-`productName`; renaming `name` would make the app look like it lost every note.
-
-**Check which version is installed:**
-
-```powershell
-(Get-Item "$env:LOCALAPPDATA\Programs\Loopback\Loopback.exe").VersionInfo.ProductVersion
-```
-
-Do not add a portable target back for this app: the self-extracting wrapper is
-the path that caused the renderer/chat black-screen regression. A future
-portable distribution must use a launcher that unpacks to a versioned folder
-and refuses to overwrite a running copy.
-
-First build downloads the code-signing + NSIS toolchain (~100MB); later
-builds are quick. If a build fails because `assets/` is missing, create an
-empty folder: `mkdir assets`.
-
----
 
 ## Features
 
@@ -308,6 +212,126 @@ empty folder: `mkdir assets`.
   stay 12px with AA contrast (7.5:1 hints, 13.7:1 labels). Below 440px they go
   full-bleed and tighten their padding instead of jumbling
 - Search sidebar, export JSON backup, open data folder, single-instance lock
+
+---
+
+## Website
+
+The public product site lives in `website/` and is a **separate static product**:
+its own `package.json`, no runtime dependencies and no shared code with the
+Electron app. `build.files` is an explicit allowlist, so nothing under
+`website/` is ever packaged into the installer.
+
+```bash
+cd website
+npm run dev        # http://127.0.0.1:4173
+npm run build      # dist/ + sitemap.xml, then the integrity check
+npm run preview    # serve dist/
+```
+
+The product screenshots on the site are captured from the real running app, not
+drawn by hand. Re-run `npx electron scripts/website-shots.cjs` (from the project
+root, throwaway profile) after changing the UI. Details, deployment notes and
+the design/technology decisions are in [website/README.md](website/README.md).
+
+## Automation workspace
+
+Loopback now includes the TaskOrbit automation suite in the same app: dashboard,
+daily routine, credential vault, providers/OpenCode, auto click & key presser,
+tab auto click, PromptForge, auto post, notifications/watchers, scheduler and
+phone control. Open it from the **Automation** button in the chat rail or from
+**Tray → Automation → Open Automation**.
+
+It uses its own window and its own SQLite database under
+`%APPDATA%\messenger-self-chat\automation`, so the chat history, attachments,
+voice notes and captures are untouched. Closing that window does not quit
+Loopback; the tray menu keeps the scheduler and phone server available.
+
+```bash
+npm run build:automation   # rebuild the workspace UI + main bundle
+npx electron tests/automation-app-smoke.cjs   # real window/IPC/DB smoke test
+```
+
+If an old TaskOrbit installation is found, its vault is copied on first launch
+(source left untouched). Browser profiles are not copied automatically.
+
+---
+
+The app also has a **hidden workspace** for the person who knows how to open it.
+It is deliberately not listed in the rail, the tray, the settings or the bubble,
+and this README does not describe the way in. It is an experience secret, not a
+security boundary: the source is public, so it keeps the workspace out of the
+way rather than protecting it.
+
+---
+
+## Build & update the desktop app
+
+The project is already an Electron app — `npm start` runs it directly. When
+you change code, **rebuild + reinstall** to update the installed copy:
+
+```bash
+npm run build      # electron-builder → creates the installer in dist/
+```
+
+A build also creates a `dist/win-unpacked/` folder (a few hundred MB). It is
+only needed for debugging — delete it after building to save space.
+
+Outputs in `dist/`:
+
+| File | Purpose |
+| --- | --- |
+| `Loopback Setup <ver>.exe` | NSIS installer — installs with Start-menu + desktop shortcuts |
+
+The Windows build target is **NSIS only** now. The old portable wrapper
+self-extracted into `%TEMP%\loopback-portable`, so launching it while the app
+was already running could overwrite the live app files. Use the installed build
+for daily use; it is also the target that `npm run build` produces.
+
+**Update an existing install:**
+
+```powershell
+# from PowerShell, inside the project folder:
+& ".\dist\Loopback Setup <ver>.exe"
+
+# silently (no UI) — e.g. from a script:
+Start-Process ".\dist\Loopback Setup <ver>.exe" -ArgumentList "/S" -Wait
+```
+
+From **Git Bash** the `/S` switch is path-mangled, so pass it as `//S` (or run
+with `MSYS2_ARG_CONV_EXCL='*'`). Only one setup instance can run at a time: if an
+earlier one is still alive the next launch exits with code `2`, so close the app
+and any leftover *Loopback Setup* process first — then check
+`(Get-Item "$env:LOCALAPPDATA\Programs\Loopback\Loopback.exe").VersionInfo.ProductVersion`
+to confirm, and delete `dist\Loopback*<old version>*` afterwards.
+
+For the **same** `appId` the installer **overwrites the old version in place**
+(same shortcut, same folder). v1.3.9 changed the `appId` for the rename, so that
+one jump needs the old *Messenger Self-Chat* install uninstalled first —
+electron-builder treats a different `appId` as a different app and would install
+side by side. Your data is **never touched** by install/uninstall: notes live in
+`%APPDATA%\messenger-self-chat`, outside the app folder. The data folder keeps
+that legacy name on purpose — it follows the `name` field in `package.json`, not
+`productName`; renaming `name` would make the app look like it lost every note.
+
+**Check which version is installed:**
+
+```powershell
+(Get-Item "$env:LOCALAPPDATA\Programs\Loopback\Loopback.exe").VersionInfo.ProductVersion
+```
+
+Do not add a portable target back for this app: the self-extracting wrapper is
+the path that caused the renderer/chat black-screen regression. A future
+portable distribution must use a launcher that unpacks to a versioned folder
+and refuses to overwrite a running copy.
+
+First build downloads the code-signing + NSIS toolchain (~100MB); later
+builds are quick. If a build fails because `assets/` is missing, create an
+empty folder: `mkdir assets`.
+
+---
+
+---
 
 ## Network and the hidden workspace
 
@@ -467,6 +491,32 @@ been lost.
 | `emoji.js`       | Emoji picker                                            |
 | `markdown.js`    | Full markdown renderer (tables, tasks, quotes, images)  |
 
+## Tests
+
+What each suite proves is documented in [tests/README.md](tests/README.md); the manual
+Windows and installer checks live in [QA-CHECKLIST.md](QA-CHECKLIST.md) and are never claimed
+as automated coverage.
+
+- `npm test` — pure-logic unit suites (`node --test`, no display, no network): **2025/2025
+  passing**. Atomic writes, the IPC role/channel/permission matrix, external-URL boundaries,
+  the floating bar's geometry and visibility rules (every position x every monitor layout),
+  the feed scheduler and the monitor proxy, the chat store and data migrations, and the
+  monitor's pure models (event normalization, watch rules, alerts, weather, lunar cycles,
+  cyclones, markets, news rounds).
+- `npm run test:e2e` — every real-window suite on a throwaway profile
+  (`npm run test:e2e -- --list` shows the keys). `npm run test:all` is the release gate.
+- `npx electron audittest.js` — the "is the app healthy and ready to use?" sweep: opens and
+  closes every window (side panels, the floating bar in all its states, the monitor, the
+  quick note, the screenshot picker), fails on any renderer console error, checks that every
+  `api.*` path the renderer calls exists on the live bridge and that every DOM id it looks up
+  exists in the document (a renamed id is a dead control), and that the theme picker and the
+  stylesheet agree. Set `AUDITTEST_USERDATA=<dir>` to run it against a throwaway profile.
+- `npm run typecheck:automation` and `npm run build:automation` — the workspace's TypeScript
+  surface; `npx electron tests/automation-app-smoke.cjs` boots the workspace against a forked
+  local server.
+- `npx electron tests/bench-monitor-requests.js 60` — the request counter behind the
+  before/after numbers in *Network and the hidden workspace*.
+
 ## Notes
 
 - Every window uses `contextIsolation: true` and `nodeIntegration: false`. The chat windows need
@@ -536,35 +586,6 @@ been lost.
   supported daily-use artifact.
 - The global hotkey is registered best-effort: if another app already owns
   `Ctrl+Alt+N` the ⚡ rail button still opens the popup (a warning is logged).
-- **Unit tests**: `npm test` runs the pure-logic suites with no display and no network. The current suite is
-  **1951/1951 passing**: atomic writes, the IPC role/channel/permission matrix, external-URL boundaries, the
-  floating bar's geometry and visibility rules (every position × every monitor layout, plus the wiring that
-  keeps "minimize" from leaving nothing on screen), the
-  feed scheduler (one owner per feed, overlap guard, backoff, abort, timeout), the monitor proxy (allowlist,
-  redirects, body cap, cooldowns, concurrency), the chat store (revision guard, stale quick note, size cap),
-  the data migration (verified backup, idempotence, refuses a corrupt file), shared text helpers and the
-  architecture guardrails. The monitor's pure logic is covered too: event normalization/deduplication/time
-  parsing, country matching, palette token matching, watch-rule matching with cooldowns, and trending baselines.
-  `npx electron tests/bench-monitor-requests.js 60` is the request counter behind the before/after numbers in
-  *Network and the hidden workspace*. The manual Windows/installer checks live in
-  [QA-CHECKLIST.md](QA-CHECKLIST.md) and are not claimed as automated coverage.
-- **E2E runner**: `npm run test:e2e` runs every real-window suite with a throwaway profile (`npm run test:e2e -- --list`
-  shows the keys). The current release gate is **16/16 suites, 493 passing checks**, documented in
-  [tests/README.md](tests/README.md); `npm run test:all` is the release gate.
-  The architecture map is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- `audittest.js` (`npx electron audittest.js`) is the "is the app healthy and
-  ready to use?" sweep: opens and closes **every** window (side panels, the
-  floating bar in all its states, the monitor, the quick note, the screenshot
-  picker), fails on any renderer console error, checks that every `api.*` path
-  the renderer calls exists on the live bridge (a typo there is a button that
-  silently does nothing) and that every DOM id it looks up exists in the
-  document (a renamed id is a dead control; this is how a welcome block that
-  deleted itself on the first render was found), that the theme picker and the
-  stylesheet agree, that all 16 themes stay readable in light and dark, that
-  nothing was written to `error.log`, and that no window is left behind. It
-  also presses Screenshot **twice while the first picker is still opening** and
-  demands exactly one full-screen window that a cancel still closes. Set
-  `AUDITTEST_USERDATA=<dir>` to run it against a throwaway profile.
 - `combotest.js` (`npx electron combotest.js`) is the **combination** suite:
   every other file proves one feature works alone, this one uses them *at the
   same time*. It opens the chat window, the floating popup, all three side
@@ -705,3 +726,10 @@ been lost.
 - UI is responsive — drag the window narrow and the sidebar collapses.
 - Renderer code is split into ES modules under `src/renderer/`; no bundler —
   Electron >= 28 loads native ES modules directly via `<script type="module">`.
+
+---
+
+## License
+
+Loopback is MIT-licensed. Copyright (c) An Nguyen.
+See [LICENSE](LICENSE).
