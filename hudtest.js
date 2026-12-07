@@ -162,9 +162,9 @@ app.whenReady().then(async () => {
       // over the pause/discard/stop buttons.
       check(label + ": toast never covers the HUD", r.toastShown === false || r.gap >= -1,
         { shown: r.toastShown, gap: r.gap, hudBottom: r.hud.b, toastTop: r.toast.t });
-      // The pill carries five tool buttons (TaskOrbit / shot / rec / media / ⚙)
+      // The pill carries six tool buttons (TaskOrbit / shot / rec / media / ⚙ / text selection)
       // plus the open-chat circle, and is clipped if they are one pixel too
-      // tall. In the vertical tab all SIX are round buttons stacked in one
+      // tall. In the vertical tab all SEVEN are round buttons stacked in one
       // straight column — a wrapped second column lands outside the window,
       // which is how the tools used to disappear. Horizontal keeps its
       // icon + label + row of tools.
@@ -172,13 +172,13 @@ app.whenReady().then(async () => {
       const straight = vertical
         ? one(r.column.map(c => c.box.l)) && r.column.every((c, i, a) => i === 0 || c.box.t > a[i - 1].box.t)
         : one(r.tools.map(t => t.box.t)) && r.tools.every((t, i, a) => i === 0 || t.box.l > a[i - 1].box.l);
-      check(label + ": the pill and its 5 tool buttons fit inside the window",
-        r.pillInside === true && r.tools.length === 5 &&
+      check(label + ": the pill and its 6 tool buttons fit inside the window",
+        r.pillInside === true && r.tools.length === 6 &&
         r.tools.every(t => t.inside && t.box.w >= 22 && t.box.h >= 22 && t.title),
         { pill: r.pill, tools: r.tools.map(t => t.id) });
-      check(label + ": " + (vertical ? "6 round buttons stack in one straight column" : "the 5 tools sit in one straight row"),
+      check(label + ": " + (vertical ? "7 round buttons stack in one straight column" : "the 6 tools sit in one straight row"),
         straight && (vertical
-          ? r.column.length === 6 && r.column.every(c => c.inside && c.box.w >= 22 && c.box.h >= 22 && c.title)
+          ? r.column.length === 7 && r.column.every(c => c.inside && c.box.w >= 22 && c.box.h >= 22 && c.title)
           : true),
         vertical ? r.column : r.tools);
       check(label + ": no renderer errors", r.errors.length === 0, r.errors);

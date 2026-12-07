@@ -25,6 +25,7 @@ import { initCanvas, closeCanvas } from "./canvas.js";
 import { initCapture } from "./capture.js";
 import { initGallery, closeGallery } from "./gallery.js";
 import { initRecPrefs, closeRecPrefs, syncRecPrefsUi } from "./recprefs.js";
+import { initTextSel } from "./textsel.js";
 import { renderConvList, initSidebar } from "./sidebar.js";
 import { initTips } from "./tip.js";
 import { initSectionResize } from "./panelsize.js";
@@ -513,6 +514,7 @@ onReady(async () => {
   initCapture();
   initGallery();
   initRecPrefs();
+  initTextSel();
   initSidebar({ createChat, renameChat, deleteChat, toggleChatPin, selectChat });
   initSectionResize();
   initTips();

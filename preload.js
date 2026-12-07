@@ -94,6 +94,15 @@ contextBridge.exposeInMainWorld("api", {
     onClosed: cb => ipcRenderer.on("cam:closed", () => cb())
   },
 
+  /* Text selection mode — the floating bar's 7th button. Main watches the mouse
+     for double-click / drag while it is on and force-copies text from anywhere. */
+  textsel: {
+    toggle: () => ipcRenderer.invoke("textsel:toggle"),
+    getState: () => ipcRenderer.invoke("textsel:get"),
+    onState: cb => ipcRenderer.on("textsel:state", (e, s) => cb(s)),
+    onEvent: cb => ipcRenderer.on("textsel:event", (e, d) => cb(d))
+  },
+
   /* Realtime cross-window sync */
   broadcastState: d => ipcRenderer.send("state:broadcast", d),
   onStateChanged: cb => ipcRenderer.on("state:changed", (e, d) => cb(d)),

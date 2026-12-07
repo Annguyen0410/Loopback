@@ -31,6 +31,9 @@ const DOCK_GAP = 6;
 /** Collapsed bubble sizes at scale 1 — vertical bookmark tab / horizontal pill. */
 const BUBBLE_V = Object.freeze({ w: 56, h: 286 });
 const BUBBLE_H = Object.freeze({ w: 320, h: 52 });
+/* Extra room the "Text selection mode active" line needs when it is shown:
+   a full-width row under the tools (horizontal) or a stacked label (vertical). */
+const STATUS_EXTRA = Object.freeze({ horizontal: { w: 0, h: 18 }, vertical: { w: 0, h: 42 } });
 
 const finite = n => typeof n === 'number' && Number.isFinite(n);
 const int = n => Math.round(n);
@@ -194,10 +197,12 @@ function normalizeScale(value) {
 }
 
 /** Collapsed bar size for an orientation and a saved scale. */
-function bubbleSize(vertical, scale) {
+function bubbleSize(vertical, scale, statusOn) {
   const s = normalizeScale(scale);
-  const base = vertical === false ? BUBBLE_H : BUBBLE_V;
-  return { w: int(base.w * s), h: int(base.h * s) };
+  const isH = vertical === false;
+  const base = isH ? BUBBLE_H : BUBBLE_V;
+  const extra = statusOn ? (isH ? STATUS_EXTRA.horizontal : STATUS_EXTRA.vertical) : { w: 0, h: 0 };
+  return { w: int((base.w + extra.w) * s), h: int((base.h + extra.h) * s) };
 }
 
 /** A saved `pip.json` position, or null when it is missing or unusable. */
@@ -225,6 +230,7 @@ module.exports = {
   DOCK_GAP,
   BUBBLE_V,
   BUBBLE_H,
+  STATUS_EXTRA,
   normalizeRect,
   normalizeArea,
   normalizeAreas,

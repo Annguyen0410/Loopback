@@ -56,6 +56,11 @@ const ROLE_CHANNELS = {
   'app:startAtLogin': CHAT,
   'app:tuckIntoBar': CHAT,
 
+  /* Text selection mode (the floating bar's 7th button) — the chat windows may
+     switch it on and read its state; the world outside is read by main itself. */
+  'textsel:toggle': CHAT,
+  'textsel:get': CHAT,
+
   /* Floating bubble controls. The chat window builds the bar, the bar uses them on itself. */
   'pip:open': CHAT,
   'pip:openbar': CHAT,

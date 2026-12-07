@@ -628,6 +628,21 @@ body.pip-mode.pip-collapsed .messages{background:transparent}
 .pip-tool .rec-dot{display:none;position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:#ff3b30;box-shadow:0 0 0 1.5px var(--accent);animation:pulse 1s infinite}
 .pip-tool.recording{background:rgba(239,68,68,.95)}
 .pip-tool.recording .rec-dot{display:block}
+/* Text selection mode (the 7th tool): the button glows while it is on and the
+   pill carries one small line saying so. The line is the ONLY change on the
+   bar when the mode is switched on — everything else keeps working as before. */
+.pip-tool.on{background:#ffd54d;color:#241d00;box-shadow:0 0 0 2px rgba(255,255,255,.4)}
+.pip-tool.on:hover{background:#ffdf7f}
+.pip-bubble-status{display:block;flex-shrink:0;background:#ffd54d;color:#241d00;font-weight:700;letter-spacing:.1px;text-align:center;border-radius:9px;user-select:none;-webkit-user-select:none}
+.pip-bubble-status[hidden]{display:none}
+body.pip-mode.pip-vertical .pip-bubble-status{width:46px;font-size:7px;line-height:1.3;padding:3px 2px;border-radius:8px}
+body.pip-mode.pip-horizontal .pip-bubble-pill{position:relative}
+body.pip-mode.pip-horizontal .pip-bubble-status{position:absolute;top:calc(100% + 1px);left:50%;transform:translateX(-50%);white-space:nowrap;font-size:8.5px;line-height:1.2;padding:2px 8px;border-radius:10px}
+body.pip-mode.pip-xs .pip-bubble-status{font-size:6px;line-height:1.25}
+body.pip-mode.pip-vertical.pip-xs .pip-bubble-status{width:38px;padding:2px 1px;border-radius:6px}
+body.pip-mode.pip-horizontal.pip-xs .pip-bubble-status{padding:2px 5px;border-radius:8px}
+body.pip-mode .chat-header-actions .icon-btn.on{color:#b98200;background:color-mix(in srgb,#ffd54d 38%,transparent)}
+.textsel-menu{min-width:120px}
 /* Expanded pip header: compact capture actions */
 body.pip-mode .chat-header-actions .icon-btn.recording{color:#ef4444}
 body.pip-mode .chat-header-actions .icon-btn .rec-dot{display:none;position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:#ef4444;animation:pulse 1s infinite}

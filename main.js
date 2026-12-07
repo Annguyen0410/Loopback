@@ -16,6 +16,7 @@ const { createMonitorProxy } = require("./src/main/monitor-proxy.js");
 const { createMonitorScheduler } = require("./src/main/monitor-scheduler.js");
 /* Pure floating-bar geometry: where the bar may sit, and whether it is visible at all. */
 const pipGeometry = require("./src/main/pip-geometry.js");
+const textsel = require("./src/main/textsel.js");
 /* The automation module's only door into the host: lifecycle, its window, notifications, hotkeys. */
 const automationHost = require("./src/main/automation-host.js");
 
@@ -116,8 +117,8 @@ const IS_TEST_BOOT = !!(require.main && require.main.filename && require.main.fi
 const TRAY_IN_TEST = process.env.LOOPBACK_TRAY_TEST === "1";
 /* The bar's sizes are owned by the geometry module, so the window that gets created and the rectangle that
    gets clamped back onto a display can never disagree about how big the bar is. */
-const PIP_BUBBLE_H = pipGeometry.BUBBLE_H; // horizontal pill (fits TaskOrbit + four capture tools)
-const PIP_BUBBLE_V = pipGeometry.BUBBLE_V; // vertical bookmark tab (fits six stacked actions)
+const PIP_BUBBLE_H = pipGeometry.BUBBLE_H; // horizontal pill (fits the seven tools + the text-selection status line)
+const PIP_BUBBLE_V = pipGeometry.BUBBLE_V; // vertical bookmark tab (fits seven stacked actions + the status line)
 const PIP_CHAT = { w: 430, h: 700 };
 const PIP_CFG = () => path.join(app.getPath("userData"), "pip.json");
 
@@ -140,8 +141,19 @@ function pipScale() {
     return Math.min(1.6, Math.max(0.6, s));
   } catch { return 1; }
 }
+/* Whether the text-selection status line is showing; it adds room to the bar. */
+let textselStatusOn = false;
 function pipBubbleSize() {
-  return pipGeometry.bubbleSize(pipVertical, pipScale());
+  return pipGeometry.bubbleSize(pipVertical, pipScale(), textselStatusOn);
+}
+/* Re-fit the collapsed bar (keeping its top-left corner) after the status line shows or hides. */
+function refitCollapsedBubble() {
+  if (!pipWin || pipWin.isDestroyed() || !pipCollapsed) return;
+  try {
+    const s = pipBubbleSize();
+    const b = pipWin.getBounds();
+    if (b.width !== s.w || b.height !== s.h) pipWin.setBounds({ x: b.x, y: b.y, width: s.w, height: s.h });
+  } catch {}
 }
 /* Which screen edge the collapsed bar parks against. */
 function pipDockSide() {
@@ -562,6 +574,13 @@ function registerHandlers() {
      BEFORE the registrations so no channel can be added later and forget it. */
   installIpcGuard(ipcMain, wc => pageRole(wc, __dirname), (channel, role, url) => {
     console.warn("[Main] IPC denied:", channel, "from", role || "untrusted", (url || "").slice(0, 120));
+  });
+
+  /* Text selection mode (the floating bar's 7th button) registers after the
+     guard, like every other channel. The engine itself is started lazily: its
+     mouse watcher and OCR helper only run while the mode is on. */
+  textsel.registerIpc({
+    onStateChange(on) { textselStatusOn = !!on; refitCollapsedBubble(); }
   });
 
   ipcMain.handle("store:load", () => { try { return storeSnapshot(); } catch { return { messages: [], __rev: 0 }; } });
@@ -2960,7 +2979,10 @@ app.on("before-quit", (event) => {
     new Promise(resolve => setTimeout(resolve, 4000))
   ]).then(finish, finish);
 });
-app.on("will-quit", () => { try { globalShortcut.unregisterAll(); } catch {} });
+app.on("will-quit", () => {
+  try { textsel.stop(); } catch {}
+  try { globalShortcut.unregisterAll(); } catch {}
+});
 app.on("window-all-closed", () => {
   if (process.platform === "darwin") return;
   /* The automation workspace is auxiliary: closing it must never look like "the user closed Loopback",

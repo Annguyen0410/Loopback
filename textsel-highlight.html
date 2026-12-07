@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Click-through highlight for text selection mode: the words that were just
+       selected (and copied) are tinted where they really are on screen. The
+       window itself is transparent, frameless and mouse-transparent, so nothing
+       under it stops working. -->
+  <title>Text selection</title>
+  <style>
+    html, body { margin: 0; background: transparent; overflow: hidden; }
+    #layer { position: absolute; inset: 0; }
+    .ts-box {
+      position: absolute;
+      background: rgba(255, 213, 77, 0.40);
+      border: 1px solid rgba(255, 196, 40, 0.9);
+      border-radius: 3px;
+      box-shadow: 0 0 0 1px rgba(90, 60, 0, 0.14);
+      /* Matches HIGHLIGHT_MS in src/main/textsel.js: hold, then fade away. */
+      animation: tsFade 3200ms ease-in forwards;
+    }
+    @keyframes tsFade {
+      0%, 78% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="layer"></div>
+  <script>
+    /* Called from main (src/main/textsel.js) with boxes in window pixels. */
+    window.paintTextSelHighlight = function (boxes) {
+      var layer = document.getElementById("layer");
+      layer.textContent = "";
+      (boxes || []).forEach(function (b) {
+        var el = document.createElement("div");
+        el.className = "ts-box";
+        el.style.left = b.x + "px";
+        el.style.top = b.y + "px";
+        el.style.width = b.width + "px";
+        el.style.height = b.height + "px";
+        layer.appendChild(el);
+      });
+    };
+  </script>
+</body>
+</html>
