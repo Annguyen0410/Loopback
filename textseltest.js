@@ -261,6 +261,25 @@ app.whenReady().then(async () => {
     }
     check("highlight overlay is up", overlayUp);
 
+    /* The highlight persists until Ctrl+C — it must still be up well past
+       the old fade time, and its window must be excluded from screen capture
+       so the OCR re-scan never reads the highlight back as text. */
+    await wait(3500);
+    const overlay = BrowserWindow.getAllWindows().find(w => {
+      try { return !w.isDestroyed() && String(w.webContents.getURL() || "").includes("textsel-highlight.html"); }
+      catch { return false; }
+    });
+    check("highlight persists past the old fade time", !!overlay && overlay.isVisible());
+    if (overlay) {
+      const koffi = require("koffi");
+      const u = koffi.load("user32.dll");
+      const GetWindowDisplayAffinity = u.func("bool __stdcall GetWindowDisplayAffinity(uintptr_t, _Out_ uint32_t*)");
+      const hwnd = overlay.getNativeWindowHandle().readBigUInt64LE(0);
+      const out = [0];
+      const ok = GetWindowDisplayAffinity(hwnd, out);
+      check("highlight overlay excluded from capture", !!ok && out[0] === 0x11, `affinity=${out[0]}`);
+    }
+
     /* 2. drag across rows → the passage is on the clipboard. OCR is
           probabilistic on tiny glyphs: retry the gesture before failing. */
     const sx = panel.ready.x + 12;

@@ -32,11 +32,17 @@ const { spawn } = require('node:child_process');
 const { app, BrowserWindow, clipboard, ipcMain, screen } = require('electron');
 const { createGestures } = require('./textsel-gestures.js');
 const select = require('./textsel-select.js');
+const track = require('./textsel-track.js');
 
 /** Poll interval of the passive mouse watcher. */
 const POLL_MS = 30;
-/** How long the highlight stays on screen after a selection. */
-const HIGHLIGHT_MS = 3200;
+/** While a highlight is up, its text is re-read this often to follow scrolling. */
+const TRACK_MS = 600;
+/** How far above/below the last known highlight the re-read looks, in physical px. */
+const TRACK_MARGIN_Y = 240;
+/** Virtual-key codes for the Ctrl+C that clears the highlight. */
+const VK_CONTROL = 0x11;
+const VK_C = 0x43;
 /** OCR requests take this long at most before the gesture is given up on. */
 const OCR_TIMEOUT_MS = 6000;
 /** "No text here" is a quiet, rate-limited complaint — not one toast per click. */
@@ -181,7 +187,6 @@ let ocrReady = false;
 let ocrSeq = 0;
 const ocrPending = new Map();
 let overlayWin = null;
-let overlayTimer = null;
 let lastEmptyToast = 0;
 const forcedCss = new Map();  // webContents → inserted CSS key
 
@@ -207,6 +212,7 @@ function loadMouse() {
     user32 = {
       getCursorPos: bufOf,
       leftDown: () => (getAsyncKeyState(0x01) & 0x8000) !== 0,
+      keyDown: vk => (getAsyncKeyState(vk) & 0x8000) !== 0,
       rootWindowAt: p => {
         const h = windowFromPointFn({ x: Math.trunc(p.x), y: Math.trunc(p.y) });
         if (!h || h === 0n) return null;
@@ -341,22 +347,44 @@ function physicalToDipRect(rect) {
   return { x: a.x, y: a.y, width: Math.max(2, b.x - a.x), height: Math.max(2, b.y - a.y) };
 }
 
-function showHighlight(wordRects) {
-  const bounds = select.unionRect(wordRects.map(select.wordRect));
-  if (!bounds) return;
+/** A display's bounds in physical px — the space OCR and the cursor live in. */
+function physicalBounds(display) {
+  try {
+    const r = screen.dipToScreenRect(null, display.bounds);
+    if (r && r.width > 0 && r.height > 0) return r;
+  } catch {}
+  const s = display.scaleFactor || 1;
+  return {
+    x: Math.round(display.bounds.x * s),
+    y: Math.round(display.bounds.y * s),
+    width: Math.round(display.bounds.width * s),
+    height: Math.round(display.bounds.height * s)
+  };
+}
+
+/* Bumped on every show/hide: a paint queued while the overlay was still loading
+   must not appear after a newer call has hidden it. */
+let highlightToken = 0;
+let overlayReady = false;
+let pendingPaint = null;
+
+/**
+ * Paints the highlight over these word rects (physical px) and shows it; an
+ * empty list hides it. The overlay window is created once and reused.
+ */
+function showHighlight(rects) {
+  const bounds = select.unionRect(rects);
+  if (!bounds) { hideHighlight(); return; }
+  const token = ++highlightToken;
   const pad = 6;
   const dipBounds = physicalToDipRect(select.inflate(bounds, pad, pad));
-  const boxes = wordRects.map(w => {
-    const r = physicalToDipRect(select.wordRect(w));
-    return {
-      x: r.x - dipBounds.x,
-      y: r.y - dipBounds.y,
-      width: r.width,
-      height: r.height
-    };
+  const boxes = rects.map(w => {
+    const r = physicalToDipRect(w);
+    return { x: r.x - dipBounds.x, y: r.y - dipBounds.y, width: r.width, height: r.height };
   });
 
   if (!overlayWin || overlayWin.isDestroyed()) {
+    overlayReady = false;
     overlayWin = new BrowserWindow({
       show: false,
       frame: false,
@@ -371,31 +399,97 @@ function showHighlight(wordRects) {
     });
     overlayWin.setAlwaysOnTop(true, 'screen-saver');
     overlayWin.setIgnoreMouseEvents(true, { forward: true });
+    /* The re-scan reads the screen. Keep our own boxes out of that capture so
+       the text under them is read rather than the highlight. */
+    overlayWin.setContentProtection(true);
+    overlayWin.webContents.once('did-finish-load', () => {
+      overlayReady = true;
+      const run = pendingPaint;
+      pendingPaint = null;
+      if (run) run();
+    });
     overlayWin.loadFile(path.join(__dirname, '..', '..', 'textsel-highlight.html')).catch(() => {});
-    overlayWin.on('closed', () => { overlayWin = null; });
+    overlayWin.on('closed', () => { overlayWin = null; overlayReady = false; pendingPaint = null; });
   }
 
   const paint = () => {
-    if (!overlayWin || overlayWin.isDestroyed()) return;
+    if (token !== highlightToken || !overlayWin || overlayWin.isDestroyed()) return;
     try {
       overlayWin.setBounds(dipBounds);
       overlayWin.webContents.executeJavaScript(
         `window.paintTextSelHighlight && window.paintTextSelHighlight(${JSON.stringify(boxes)});`
       ).catch(() => {});
       overlayWin.showInactive();
-      if (overlayTimer) clearTimeout(overlayTimer);
-      overlayTimer = setTimeout(() => {
-        if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
-      }, HIGHLIGHT_MS);
     } catch {}
   };
+  if (overlayReady) paint();
+  else pendingPaint = paint;
+}
 
-  if (overlayWin && overlayWin.webContents && !overlayWin.webContents.isLoading()) paint();
-  else if (overlayWin) overlayWin.webContents.once('did-finish-load', paint);
+function hideHighlight() {
+  highlightToken++;
+  pendingPaint = null;
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    try { overlayWin.hide(); } catch {}
+  }
+}
+
+/* ── tracking: the highlight follows its text while the window scrolls ── */
+
+/* `refWords` are the selected OCR words as first highlighted; `anchor` is where
+   they were last seen (physical px); `limit` is the display they live on;
+   `offset` is how far the text has moved since it was first highlighted. */
+let tracked = null;
+let trackTimer = null;
+let trackBusy = false;
+let keysPrev = null;
+
+function startTracking(refWords, anchor, limit) {
+  tracked = { refWords, anchor, limit, offset: { x: 0, y: 0 } };
+  if (!trackTimer) trackTimer = setInterval(() => { void trackTick(); }, TRACK_MS);
+}
+
+function stopTracking() {
+  tracked = null;
+  if (trackTimer) { clearInterval(trackTimer); trackTimer = null; }
+}
+
+/** Re-reads the area around the last known highlight and moves the boxes with the text. */
+async function trackTick() {
+  const t = tracked;
+  if (!t || trackBusy) return;
+  const region = track.trackRegion(t.anchor, t.limit, TRACK_MARGIN_Y);
+  if (!region) return;
+  trackBusy = true;
+  try {
+    const result = await ocrRegion(region);
+    if (tracked !== t || !result.ok) return;
+    const words = Array.isArray(result.words) ? result.words : [];
+    const found = track.locate(t.refWords, words, t.offset);
+    if (!found) { hideHighlight(); return; }
+    t.offset = { x: found.x, y: found.y };
+    const rects = track.placeWords(t.refWords, t.offset, t.limit);
+    if (!rects.length) { hideHighlight(); return; }
+    t.anchor = select.unionRect(rects);
+    showHighlight(rects);
+  } catch (err) {
+    console.warn('[TextSel] tracking failed:', (err && err.message) || err);
+  } finally {
+    trackBusy = false;
+  }
+}
+
+/** Ctrl+C, or leaving the mode: the highlight goes away and tracking stops. */
+function clearHighlight() {
+  stopTracking();
+  hideHighlight();
 }
 
 function destroyHighlight() {
-  if (overlayTimer) { clearTimeout(overlayTimer); overlayTimer = null; }
+  stopTracking();
+  highlightToken++;
+  pendingPaint = null;
+  overlayReady = false;
   if (overlayWin && !overlayWin.isDestroyed()) {
     try { overlayWin.destroy(); } catch {}
   }
@@ -461,8 +555,11 @@ async function hasNativeSelection(win) {
 }
 
 async function runSelection(action) {
-  const display = screen.getDisplayNearestPoint({ x: Math.round(action.x != null ? action.x : action.rect.x), y: Math.round(action.y != null ? action.y : action.rect.y) });
-  const bounds = (display && display.bounds) || { x: 0, y: 0, width: 4096, height: 4096 };
+  /* The gesture is in physical px: find its display from a DIP point and
+     measure that display in the same physical space. */
+  const at = action.x != null ? { x: action.x, y: action.y } : { x: action.rect.x, y: action.rect.y };
+  const display = screen.getDisplayNearestPoint(toDipPoint(at));
+  const bounds = display ? physicalBounds(display) : { x: 0, y: 0, width: 4096, height: 4096 };
 
   let region = null;
   if (action.type === 'word') region = select.bandAround(action.x, action.y, bounds);
@@ -497,7 +594,9 @@ async function runSelection(action) {
     console.warn('[TextSel] clipboard failed:', (err && err.message) || err);
     return;
   }
-  showHighlight(picked);
+  const rects = picked.map(select.wordRect);
+  showHighlight(rects);
+  startTracking(picked, select.unionRect(rects), bounds);
   emit({ kind: 'copied', text, words: picked.length });
 }
 
@@ -601,6 +700,14 @@ function tick() {
       if (action) void runGesture(win, action);
     }
     skipGesture = false;
+  }
+  if (tracked) {
+    /* Ctrl+C ends the highlight: the text is on the clipboard now. */
+    const keys = { ctrl: mouse.keyDown(VK_CONTROL), c: mouse.keyDown(VK_C) };
+    if (track.copyChord(keysPrev, keys)) clearHighlight();
+    keysPrev = keys;
+  } else {
+    keysPrev = null;
   }
   buttonWasDown = down;
 }
