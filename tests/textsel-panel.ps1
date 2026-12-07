@@ -83,21 +83,35 @@ $rows = @(
   @{ key = 'opus';   text = 'Claude Opus 5.5';   sub = '~15 Theos/request'; y = 268 }
 )
 
-$g.DrawString('Select model', $fontHead, $brushAccent, 18, 16)
+# Drawing lives in a function: the `shift` command redraws the page scrolled,
+# which is how the highlight-follows-scrolling test moves text under a LIVE
+# highlight without touching the mouse.
+$script:shiftY = 0
 $targets = @{}
-foreach ($row in $rows) {
-  $g.DrawString($row.text, $fontRow, $brushMain, 24, $row.y)
-  $g.DrawString($row.sub, $fontSub, $brushSub, 24, $row.y + 19)
-  # Aim the double-click at the FIRST WORD of the row — the centre of the
-  # whole string would land between words and OCR would pick the wrong one.
-  $first = ($row.text -split ' ')[0]
-  $size = $g.MeasureString($first, $fontRow)
-  $targets[$row.key] = @{
-    x = [int](24 + $size.Width / 2)
-    y = [int]($row.y + $size.Height / 2)
+function Redraw([int]$dy) {
+  $script:shiftY += $dy
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.Clear([System.Drawing.ColorTranslator]::FromHtml('#14332b'))
+  $g.DrawString('Select model', $fontHead, $brushAccent, 18, 16 + $script:shiftY)
+  $measure = ($targets.Count -eq 0)   # measure the aim points once, at the unshifted position
+  foreach ($row in $rows) {
+    $g.DrawString($row.text, $fontRow, $brushMain, 24, $row.y + $script:shiftY)
+    $g.DrawString($row.sub, $fontSub, $brushSub, 24, $row.y + 19 + $script:shiftY)
+    if ($measure) {
+      # Aim the double-click at the FIRST WORD of the row - the centre of the
+      # whole string would land between words and OCR would pick the wrong one.
+      $first = ($row.text -split ' ')[0]
+      $size = $g.MeasureString($first, $fontRow)
+      $targets[$row.key] = @{
+        x = [int](24 + $size.Width / 2)
+        y = [int]($row.y + $size.Height / 2)
+      }
+    }
   }
+  $g.Dispose()
+  if ($script:pic) { $script:pic.Invalidate() }
 }
-$g.Dispose()
+Redraw 0
 
 # ── Borderless topmost panel at a physical position no pinned (topmost)
 #    window sits on: a TopMost form only wins the Z-order over regular
@@ -234,7 +248,10 @@ Emit ('{"ready":true,"hwnd":' + [long]$form.Handle + ',"x":' + $origin.x + ',"y"
 
 # ── Command loop: file-driven so the WinForms message pump keeps running ──
 $deadline = [DateTime]::UtcNow.AddSeconds(180)
-$offset = 0L
+# NB: $script: scope on purpose - a tick handler runs in its own scope, so a
+# plain $offset would be re-initialised every tick and every command would be
+# re-executed over and over (verified: that silently re-clicks old targets).
+$script:offset = 0L
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 100
 $timer.Add_Tick({
@@ -243,11 +260,11 @@ $timer.Add_Tick({
     if (-not (Test-Path $CmdFile)) { return }
     $fs = [System.IO.File]::Open($CmdFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
     try {
-      if ($fs.Length -le $offset) { return }
-      $fs.Seek($offset, [System.IO.SeekOrigin]::Begin) | Out-Null
+      if ($fs.Length -le $script:offset) { return }
+      $fs.Seek($script:offset, [System.IO.SeekOrigin]::Begin) | Out-Null
       $reader = New-Object System.IO.StreamReader($fs)
       $chunk = $reader.ReadToEnd()
-      $offset = $fs.Position
+      $script:offset = $fs.Position
     } finally { $fs.Dispose() }
 
     foreach ($line in ($chunk -split "`n")) {
@@ -267,6 +284,18 @@ $timer.Add_Tick({
         } elseif ($parts[0] -eq 'drag' -and $parts.Count -ge 5) {
           Drag ([int]$parts[1]) ([int]$parts[2]) ([int]$parts[3]) ([int]$parts[4])
           Emit ('{"done":"' + $cmd + '"}')
+        } elseif ($parts[0] -eq 'shift' -and $parts.Count -ge 2) {
+          # "Scroll": redraw the content moved by dy px (the targets move with
+          # it). The highlight-tracking test follows the text across this.
+          Redraw ([int]$parts[1])
+          $moved = @{}
+          foreach ($key in $targets.Keys) {
+            $moved[$key] = @{
+              x = $origin.x + $targets[$key].x
+              y = $origin.y + $targets[$key].y + $script:shiftY
+            }
+          }
+          Emit ('{"done":"' + $cmd + '","targets":' + ($moved | ConvertTo-Json -Compress -Depth 5) + '}')
         } else {
           Emit ('{"error":"unknown command: ' + $cmd + '"}')
         }

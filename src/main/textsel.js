@@ -37,7 +37,7 @@ const track = require('./textsel-track.js');
 /** Poll interval of the passive mouse watcher. */
 const POLL_MS = 30;
 /** While a highlight is up, its text is re-read this often to follow scrolling. */
-const TRACK_MS = 600;
+const TRACK_MS = 500;
 /** How far above/below the last known highlight the re-read looks, in physical px. */
 const TRACK_MARGIN_Y = 240;
 /** Virtual-key codes for the Ctrl+C that clears the highlight. */
@@ -302,7 +302,7 @@ function ensureOcr() {
 }
 
 /** One region → the OCR words in it (physical screen pixels). */
-function ocrRegion(rect) {
+function ocrRegion(rect, passes) {
   return new Promise(resolve => {
     if (!ensureOcr()) return resolve({ ok: false, error: 'no ocr helper' });
     const id = ++ocrSeq;
@@ -312,7 +312,9 @@ function ocrRegion(rect) {
     }, OCR_TIMEOUT_MS);
     ocrPending.set(id, { resolve, timer });
     try {
-      ocrProc.stdin.write(JSON.stringify({ id, x: rect.x, y: rect.y, w: rect.width, h: rect.height }) + '\n');
+      const payload = { id, x: rect.x, y: rect.y, w: rect.width, h: rect.height };
+      if (passes > 1) payload.passes = passes; // 2 = plain + luminance/inverted glyphs merged
+      ocrProc.stdin.write(JSON.stringify(payload) + '\n');
     } catch (err) {
       ocrPending.delete(id);
       clearTimeout(timer);
@@ -445,7 +447,7 @@ let trackBusy = false;
 let keysPrev = null;
 
 function startTracking(refWords, anchor, limit) {
-  tracked = { refWords, anchor, limit, offset: { x: 0, y: 0 } };
+  tracked = { refWords, anchor, limit, offset: { x: 0, y: 0 }, margin: TRACK_MARGIN_Y };
   if (!trackTimer) trackTimer = setInterval(() => { void trackTick(); }, TRACK_MS);
 }
 
@@ -455,21 +457,38 @@ function stopTracking() {
 }
 
 /** Re-reads the area around the last known highlight and moves the boxes with the text. */
+/**
+ * Re-read the highlight's source pixels and move the boxes to follow the text.
+ *
+ * The highlight NEVER disappears here: the user asked for it to survive
+ * scrolling (up OR down) until Ctrl+C. When the words cannot be found — a
+ * fast scroll moved them out of the re-read band, or OCR blinked — the boxes
+ * stay exactly where they are and the band widens so the words are re-found
+ * when they come back into view. Only `clearHighlight` (Ctrl+C) removes it.
+ */
 async function trackTick() {
   const t = tracked;
   if (!t || trackBusy) return;
-  const region = track.trackRegion(t.anchor, t.limit, TRACK_MARGIN_Y);
+  const region = track.trackRegion(t.anchor, t.limit, t.margin);
   if (!region) return;
   trackBusy = true;
   try {
-    const result = await ocrRegion(region);
-    if (tracked !== t || !result.ok) return;
+    const result = await ocrRegion(region, 1); // one pass: tracking needs the offset, not perfect text
+    if (tracked !== t) return;
+    if (!result.ok) {
+      t.margin = track.widenMargin(t.margin, t.limit);
+      return;
+    }
     const words = Array.isArray(result.words) ? result.words : [];
     const found = track.locate(t.refWords, words, t.offset);
-    if (!found) { hideHighlight(); return; }
+    if (!found) {
+      t.margin = track.widenMargin(t.margin, t.limit);
+      return;
+    }
+    t.margin = TRACK_MARGIN_Y; // words found again: back to the snug band
     t.offset = { x: found.x, y: found.y };
     const rects = track.placeWords(t.refWords, t.offset, t.limit);
-    if (!rects.length) { hideHighlight(); return; }
+    if (!rects.length) return; // text scrolled off the display: keep the last highlight, keep tracking
     t.anchor = select.unionRect(rects);
     showHighlight(rects);
   } catch (err) {
@@ -566,7 +585,9 @@ async function runSelection(action) {
   else region = select.regionForSpan(action.rect, bounds);
   if (!region || region.width <= 0 || region.height <= 0) return;
 
-  const result = await ocrRegion(region);
+  /* Two recognition passes merged (plain + luminance/inverted glyphs): the
+     gesture path is where text is COPIED, so this is where accuracy pays. */
+  const result = await ocrRegion(region, 2);
   if (!result.ok) {
     console.warn('[TextSel] OCR failed:', result.error);
     return;

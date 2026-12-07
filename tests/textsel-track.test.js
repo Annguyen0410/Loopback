@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalize, locate, placeWords, intersect, trackRegion, copyChord } = require('../src/main/textsel-track.js');
+const { normalize, locate, placeWords, intersect, trackRegion, copyChord, editDistance, sameWord, widenMargin } = require('../src/main/textsel-track.js');
 
 const refs = [
   { text: 'Hello', x: 100, y: 200, w: 60, h: 20 },
@@ -17,6 +17,35 @@ test('normalize ignores case and punctuation', () => {
   assert.equal(normalize(null), '');
 });
 
+test('normalize folds Vietnamese diacritics so re-reads compare equal', () => {
+  // Windows OCR flips accents between two reads of the same pixels; the fold
+  // must make "trường" and "truong" the same word.
+  assert.equal(normalize('Trường'), 'truong');
+  assert.equal(normalize('Đà Nẵng'), 'danang');
+  assert.equal(normalize('đã chọn!'), 'dachon');
+  assert.equal(normalize('Truong'), normalize('Trường'));
+});
+
+test('editDistance and sameWord only forgive ONE misread on long words', () => {
+  assert.equal(editDistance('hello', 'hel1o', 1), 1);
+  assert.equal(editDistance('hello', 'hel1o', 0), 1);
+  assert.equal(editDistance('hello', 'h3ll0', 1), 2, 'gives up past max');
+  assert.equal(sameWord('hello', 'hel1o'), true);
+  assert.equal(sameWord('settings', 'setting5'), true);
+  assert.equal(sameWord('hello', 'h3ll0'), false);
+  assert.equal(sameWord('the', 'tie'), false, 'short words must match exactly');
+  assert.equal(sameWord('the', 'the'), true);
+});
+
+test('widenMargin doubles the band and clamps it to the display', () => {
+  const limit = { x: 0, y: 0, width: 1920, height: 1080 };
+  assert.equal(widenMargin(240, limit), 480);
+  assert.equal(widenMargin(600, limit), 1080);
+  assert.equal(widenMargin(1080, limit), 1080, 'clamped to the display');
+  assert.equal(widenMargin(240, null), 480);
+  assert.equal(widenMargin(0, limit), 2, 'never returns zero');
+});
+
 test('locate finds a pure scroll offset', () => {
   const found = refs.map(r => ({ ...r, y: r.y - 120 }));
   const off = locate(refs, found, { x: 0, y: 0 });
@@ -25,13 +54,37 @@ test('locate finds a pure scroll offset', () => {
 
 test('locate tolerates OCR noise on some words', () => {
   const found = [
-    { text: 'Hel1o', x: 100, y: 80, w: 60, h: 20 }, // misread
+    { text: 'Hel1o', x: 100, y: 80, w: 60, h: 20 }, // one glyph flipped: fuzzy match
     { text: 'brave', x: 170, y: 80, w: 50, h: 20 },
     { text: 'world', x: 100, y: 110, w: 55, h: 20 }
   ];
   const off = locate(refs, found, { x: 0, y: 0 });
   assert.equal(off.y, -120);
-  assert.equal(off.matched, 2);
+  assert.equal(off.matched, 3, 'one-glyph misreads match too');
+});
+
+test('locate ignores words corrupted beyond one misread', () => {
+  const found = [
+    { text: 'H3ll0W0rld', x: 100, y: 80, w: 60, h: 20 }, // two flips + glued words
+    { text: 'brave', x: 170, y: 80, w: 50, h: 20 },
+    { text: 'world', x: 100, y: 110, w: 55, h: 20 }
+  ];
+  const off = locate(refs, found, { x: 0, y: 0 });
+  assert.equal(off.y, -120);
+  assert.equal(off.matched, 2, 'the heavily corrupted word must not match');
+});
+
+test('locate follows text that flips accents between reads', () => {
+  const vi = [
+    { text: 'Trường', x: 100, y: 200, w: 60, h: 20 },
+    { text: 'Đại học', x: 170, y: 200, w: 70, h: 20 }
+  ];
+  const found = [
+    { text: 'Truong', x: 100, y: 110, w: 60, h: 20 }, // en-US OCR drops the horn
+    { text: 'Dai hoc', x: 170, y: 110, w: 70, h: 20 }
+  ];
+  const off = locate(vi, found, { x: 0, y: 0 });
+  assert.deepEqual(off, { x: 0, y: -90, matched: 2 });
 });
 
 test('locate returns null when no reference word is visible', () => {

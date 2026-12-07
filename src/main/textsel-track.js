@@ -17,9 +17,51 @@
 /** Offsets closer than this (px) count as the same displacement. */
 const BUCKET_PX = 4;
 
-/** Comparable form of a word: case and punctuation do not matter. */
+/**
+ * Comparable form of a word: case, punctuation and DIACRITICS do not matter.
+ *
+ * The diacritic fold is the important part — Windows OCR flips accents between
+ * two reads of the same pixels ("trường" becomes "truong" or "trưang"), and for
+ * Vietnamese text that would make every re-read look like different words.
+ */
 function normalize(text) {
-  return String(text == null ? '' : text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return String(text == null ? '' : text)
+    .toLowerCase()
+    .replace(/đ/g, 'd')
+    .normalize('NFD').replace(/[\u0300-\u036f]+/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** Levenshtein distance, giving up as soon as it passes `max`. */
+function editDistance(a, b, max) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = new Array(b.length + 1);
+  let cur = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    let best = cur[0];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    [prev, cur] = [cur, prev];
+  }
+  return prev[b.length];
+}
+
+/**
+ * Same word for tracking purposes: identical after `normalize`, or ONE OCR
+ * misread apart (a 1px glyph flip). Short words must match exactly — "the"
+ * and "tie" are not the same word.
+ */
+function sameWord(a, b) {
+  if (a === b) return true;
+  if (a.length < 5 || b.length < 5) return false;
+  return editDistance(a, b, 1) <= 1;
 }
 
 /**
@@ -40,9 +82,11 @@ function locate(refWords, foundWords, lastOffset) {
   const last = lastOffset || { x: 0, y: 0 };
 
   const byText = new Map();
+  const foundAll = [];
   for (const f of found) {
     const key = normalize(f && f.text);
     if (!key) continue;
+    foundAll.push({ key, f });
     if (!byText.has(key)) byText.set(key, []);
     byText.get(key).push(f);
   }
@@ -50,8 +94,15 @@ function locate(refWords, foundWords, lastOffset) {
   /* bucket → { refs: Set of reference indices, sx, sy } */
   const votes = new Map();
   refs.forEach((r, i) => {
-    const cands = byText.get(normalize(r && r.text));
-    if (!cands) return;
+    const key = normalize(r && r.text);
+    if (!key) return;
+    /* Exact matches first; only when there are none does the fuzzy fallback
+       look — a misread must not steal a vote from the real word. */
+    let cands = byText.get(key);
+    if (!cands || !cands.length) {
+      cands = foundAll.filter(e => sameWord(key, e.key)).map(e => e.f);
+    }
+    if (!cands.length) return;
     for (const c of cands) {
       const dx = (Number(c.x) || 0) - (Number(r.x) || 0);
       const dy = (Number(c.y) || 0) - (Number(r.y) || 0);
@@ -136,11 +187,25 @@ function copyChord(prev, cur) {
   return !!(cur && cur.ctrl && cur.c && !(prev && prev.c));
 }
 
+/**
+ * The re-read band GROWS while the words cannot be found — a fast scroll moves
+ * them past the band in one tick — up to the whole display height. One success
+ * shrinks it back to the snug size, so ordinary tracking stays cheap.
+ */
+function widenMargin(marginY, limit) {
+  const m = Math.max(1, Number(marginY) || 0);
+  const max = limit && Number.isFinite(limit.height) && limit.height > 0 ? limit.height : 4096;
+  return Math.min(max, m * 2);
+}
+
 module.exports = {
   normalize,
+  editDistance,
+  sameWord,
   locate,
   placeWords,
   intersect,
   trackRegion,
-  copyChord
+  copyChord,
+  widenMargin
 };

@@ -49,7 +49,7 @@ function check(name, cond, extra) {
 const guard = setTimeout(() => {
   console.log("FAIL  timed out — if the app is already running, close it and re-run");
   app.exit(1);
-}, 150000);
+}, 260000);
 
 /* ── real mouse synthesis (koffi), gated on what is under the pointer ── */
 
@@ -279,6 +279,56 @@ app.whenReady().then(async () => {
       const ok = GetWindowDisplayAffinity(hwnd, out);
       check("highlight overlay excluded from capture", !!ok && out[0] === 0x11, `affinity=${out[0]}`);
     }
+
+    /* The highlight must FOLLOW its text when the page scrolls (up AND down)
+       and stay up until Ctrl+C. The `shift` command moves the fixture's own
+       content under the live highlight without touching the mouse. */
+    const findOverlay = () => BrowserWindow.getAllWindows().find(w => {
+      try { return !w.isDestroyed() && String(w.webContents.getURL() || "").includes("textsel-highlight.html"); }
+      catch { return false; }
+    });
+    const overlayPhysical = () => {
+      const ov = findOverlay();
+      if (!ov || !ov.isVisible()) return null;
+      return screen.dipToScreenRect(null, ov.getBounds());
+    };
+    const base = overlayPhysical();
+    check("highlight has measurable bounds", !!base && base.height > 0, base);
+
+    const followShift = async (dy, expectY) => {
+      const ans = await fixtureCmd(panel, `shift ${dy}`);
+      if (ans.error) return String(ans.error);
+      for (let i = 0; i < 30; i++) {
+        await wait(300);
+        const now = overlayPhysical();
+        if (now && Math.abs(now.y - expectY) <= 30) return null;
+      }
+      return "did not follow; now=" + JSON.stringify(overlayPhysical()) + " want y=" + expectY;
+    };
+    let followErr = await followShift(70, base.y + 70);
+    check("highlight follows the text when scrolling down", !followErr, followErr);
+    followErr = await followShift(-140, base.y - 70);
+    check("highlight follows the text when scrolling up", !followErr, followErr);
+    followErr = await followShift(70, base.y);
+    check("highlight is still up after further scrolling", !followErr && !!overlayPhysical(), followErr);
+
+    /* Ctrl+C is what dismisses the highlight — synthesise the real chord; the
+       30ms watcher poll must observe its rising edge and clear the boxes. */
+    const keybdEvent = u32.func("void __stdcall keybd_event(uint8_t, uint8_t, uint32_t, size_t)");
+    keybdEvent(0x11, 0, 0, 0);        // Ctrl down
+    await wait(150);
+    keybdEvent(0x43, 0, 0, 0);        // C down
+    await wait(250);                  // held long enough that the poll cannot miss the edge
+    keybdEvent(0x43, 0, 0x0002, 0);   // C up
+    await wait(60);
+    keybdEvent(0x11, 0, 0x0002, 0);   // Ctrl up
+    let cleared = false;
+    for (let i = 0; i < 20 && !cleared; i++) {
+      await wait(250);
+      const ov = findOverlay();
+      cleared = !ov || !ov.isVisible();
+    }
+    check("Ctrl+C clears the highlight", cleared, overlayPhysical());
 
     /* 2. drag across rows → the passage is on the clipboard. OCR is
           probabilistic on tiny glyphs: retry the gesture before failing. */

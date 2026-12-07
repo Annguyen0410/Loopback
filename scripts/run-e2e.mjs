@@ -43,7 +43,7 @@ const SUITES = [
   { key: 'search', file: 'searchtest.js', env: 'SEARCHTEST_USERDATA', timeout: 120_000 },
   /* Moves the real mouse and overwrites the clipboard — read textseltest.js
      before running it on a machine you are working on. */
-  { key: 'textsel', file: 'textseltest.js', env: 'TEXTSELTEST_USERDATA', timeout: 150_000 },
+  { key: 'textsel', file: 'textseltest.js', env: 'TEXTSELTEST_USERDATA', timeout: 260_000 },
   { key: 'tray', file: 'traytest.js', env: 'TRAYTEST_USERDATA', timeout: 120_000 },
   { key: 'automation', file: 'tests/automation-app-smoke.cjs', env: null, timeout: 150_000 },
   { key: 'monitor', file: 'monitortest.js', env: null, timeout: 180_000 },
