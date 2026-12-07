@@ -110,6 +110,26 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     } finally {
       $g.Dispose()
     }
+
+    # ── Small text needs big glyphs. UI panels (toolbars, lists, captions —
+    #    selectable or not) render 10-14px type that Windows OCR reads poorly
+    #    at 1:1, so small captures are scaled up before recognition and the
+    #    word boxes are mapped back down afterwards. ──
+    $factor = [int][Math]::Min(3, [Math]::Max(1, [Math]::Floor(4096.0 / [Math]::Max($w, $h))))
+    if ($factor -gt 1) {
+      $scaled = New-Object System.Drawing.Bitmap ([int]($w * $factor)), ([int]($h * $factor))
+      $sg = [System.Drawing.Graphics]::FromImage($scaled)
+      try {
+        $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $sg.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $sg.DrawImage($bmp, 0, 0, $scaled.Width, $scaled.Height)
+      } finally {
+        $sg.Dispose()
+      }
+      $bmp.Dispose()
+      $bmp = $scaled
+    }
+
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     $png = $ms.ToArray()
@@ -133,10 +153,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $r = $word.BoundingRect
         $words += [pscustomobject]@{
           text = [string]$word.Text
-          x    = [int][Math]::Round($r.X + $x)
-          y    = [int][Math]::Round($r.Y + $y)
-          w    = [int][Math]::Round($r.Width)
-          h    = [int][Math]::Round($r.Height)
+          x    = [int][Math]::Round($r.X / $factor + $x)
+          y    = [int][Math]::Round($r.Y / $factor + $y)
+          w    = [int][Math]::Round($r.Width / $factor)
+          h    = [int][Math]::Round($r.Height / $factor)
         }
       }
     }

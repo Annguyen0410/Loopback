@@ -18,8 +18,10 @@
  * OCR (src/main/textsel-ocr.ps1, one long-lived PowerShell process), and the
  * recognised words are highlighted by a click-through overlay window and put
  * on the clipboard. Inside Loopback's own windows the ordinary native
- * selection is forced back on instead (src/renderer/textsel.js), which is
- * exact where OCR would only guess.
+ * selection is forced back on instead (src/renderer/textsel.js + the injected
+ * guard script), which is exact where OCR would only guess — and when even
+ * that finds nothing (text baked into an image, a canvas) the OCR path takes
+ * over as the fallback.
  *
  * The gesture rules live in ./textsel-gestures.js and the "which words did the
  * gesture select" rules in ./textsel-select.js — both pure and unit-tested.
@@ -50,6 +52,121 @@ const FORCE_SELECT_CSS = [
   '::selection { background: #ffd54d !important; color: #101010 !important; }'
 ].join('\n');
 
+/**
+ * Forced selection for windows whose markup Loopback does not control. The CSS
+ * re-enables selection, but a page can still cancel it in JavaScript —
+ * `preventDefault()` on selectstart, copy or Ctrl+C keydown. This script cuts
+ * those handlers off at capture phase while the mode is on (so they can never
+ * see the event and the native selection/copy simply happens) and adds the
+ * small right-click Copy menu that such pages would never offer. It runs in
+ * every webContents EXCEPT Loopback's own index.html windows, which install
+ * the same guards from src/renderer/textsel.js — with toasts. `active` is
+ * flipped from the main process when the mode turns off, so a page gets its
+ * own handlers back the moment the mode is off.
+ */
+const FORCE_SELECT_JS = `(function () {
+  if (window.__loopbackTextSelGuard) { window.__loopbackTextSelGuard.active = true; return; }
+  var state = { active: true };
+  window.__loopbackTextSelGuard = state;
+
+  document.addEventListener('selectstart', function (e) {
+    if (state.active) e.stopPropagation();
+  }, true);
+
+  document.addEventListener('copy', function (e) {
+    if (state.active) e.stopPropagation();
+  }, true);
+
+  document.addEventListener('keydown', function (e) {
+    if (!state.active) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C' || e.key === 'Insert')) e.stopPropagation();
+  }, true);
+
+  var menu = null;
+  function hideMenu() {
+    if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
+    menu = null;
+  }
+
+  function writeClipboard(text) {
+    /* execCommand first: synchronous, honors the user activation of the
+       click and works in insecure contexts (a data: URL exposes no
+       navigator.clipboard). The async Clipboard API is only a top-up and
+       its rejection must never strand us without a copy. */
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      ta.remove();
+      if (ok) return;
+    } catch (err) {}
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        var p = navigator.clipboard.writeText(text);
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (err2) {}
+  }
+
+  /* Right-click on a selection → Copy. Right-click without a selection is left
+     completely alone, so the page's own menus keep working. */
+  var lastX = 0, lastY = 0;
+  document.addEventListener('mousemove', function (e) {
+    lastX = e.clientX;
+    lastY = e.clientY;
+  }, true);
+  document.addEventListener('contextmenu', function (e) {
+    if (!state.active) return;
+    var sel = window.getSelection();
+    var text = sel && !sel.isCollapsed ? String(sel) : '';
+    if (!text.trim()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideMenu();
+    /* the Menu key reports (0,0) - fall back to the tracked pointer */
+    var cx = (e.clientX || e.clientY) ? e.clientX : lastX;
+    var cy = (e.clientX || e.clientY) ? e.clientY : lastY;
+    menu = document.createElement('div');
+    var item = document.createElement('div');
+    item.textContent = 'Copy';
+    menu.style.cssText = 'position:fixed;z-index:2147483647;background:#fff;color:#111;border:1px solid #c8c8c8;border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25);padding:4px;min-width:88px;font:13px sans-serif';
+    item.style.cssText = 'padding:6px 14px;cursor:pointer;border-radius:4px';
+    item.addEventListener('mouseenter', function () { item.style.background = '#4c9aff'; item.style.color = '#fff'; });
+    item.addEventListener('mouseleave', function () { item.style.background = 'transparent'; item.style.color = '#111'; });
+    item.addEventListener('click', function () {
+      var t = text;
+      hideMenu();
+      writeClipboard(t);
+    });
+    menu.appendChild(item);
+    document.body.appendChild(menu);
+    var r = menu.getBoundingClientRect();
+    menu.style.left = Math.max(4, Math.min(cx, window.innerWidth - r.width - 8)) + 'px';
+    menu.style.top = Math.max(4, Math.min(cy, window.innerHeight - r.height - 8)) + 'px';
+  }, true);
+
+  document.addEventListener('mousedown', function (e) {
+    if (menu && !(e.target && menu.contains && menu.contains(e.target))) hideMenu();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') hideMenu();
+  }, true);
+})();`;
+
+/** The live text of a page selection, inputs included. */
+const NATIVE_SELECTION_JS = `(function () {
+  var text = String(window.getSelection() || '');
+  var el = document.activeElement;
+  if (el && el.selectionStart != null && el.selectionEnd != null && el.selectionEnd > el.selectionStart) {
+    try { text += String(el.value || '').slice(el.selectionStart, el.selectionEnd); } catch (err) {}
+  }
+  return text;
+})();`;
+
 let enabled = false;
 let supported = null;      // null = not probed yet
 let user32 = null;
@@ -57,7 +174,8 @@ let user32Failed = false;
 let pollTimer = null;
 let gestures = null;
 let buttonWasDown = false;
-let skipGesture = false;   // the press started on one of Loopback's own windows
+let skipGesture = false;   // the press started on a window that draws with the mouse
+let ownWin = null;         // Loopback window the press started on (native selection there)
 let ocrProc = null;
 let ocrReady = false;
 let ocrSeq = 0;
@@ -74,10 +192,12 @@ function loadMouse() {
   try {
     const koffi = require('koffi');
     const lib = koffi.load('user32.dll');
-    const POINT = koffi.struct('POINT', { x: 'long', y: 'long' });
-    const getCursorPosFn = lib.func('bool __stdcall GetCursorPos(POINT *pt)');
+    /* Unique type name: koffi's type registry is per-process and other modules
+       (tests, extensions) may declare their own POINT too. */
+    const POINT = koffi.struct('TextSelPOINT', { x: 'long', y: 'long' });
+    const getCursorPosFn = lib.func('bool __stdcall GetCursorPos(TextSelPOINT *pt)');
     const getAsyncKeyState = lib.func('int16_t __stdcall GetAsyncKeyState(int vKey)');
-    const windowFromPointFn = lib.func('void* __stdcall WindowFromPoint(POINT pt)');
+    const windowFromPointFn = lib.func('void* __stdcall WindowFromPoint(TextSelPOINT pt)');
     const getAncestorFn = lib.func('void* __stdcall GetAncestor(void *h, uint32_t gaFlags)');
     const bufOf = () => {
       const buf = koffi.alloc(POINT, 1);
@@ -101,19 +221,32 @@ function loadMouse() {
   return user32;
 }
 
-/** True when the point is over one of Loopback's own windows (they select natively). */
-function overOwnWindow(point) {
+/** True when the point is over one of Loopback's own windows. */
+function ownWindowAt(point) {
   try {
     const root = loadMouse() && user32.rootWindowAt(point);
-    if (!root) return false;
+    if (!root) return null;
     for (const w of BrowserWindow.getAllWindows()) {
       if (w.isDestroyed()) continue;
       try {
-        if (w.getNativeWindowHandle().readBigUInt64LE(0) === BigInt(root)) return true;
+        if (w.getNativeWindowHandle().readBigUInt64LE(0) === BigInt(root)) return w;
       } catch {}
     }
   } catch {}
-  return false;
+  return null;
+}
+
+/**
+ * Windows whose mouse gestures belong to them, not to text selection: the
+ * screen-capture overlay draws region rectangles with the mouse and our own
+ * highlight overlay is ours already. Everything else (chat, popups, camera,
+ * review, other programs) follows the ordinary selection gestures.
+ */
+function gestureOwnedBy(win) {
+  try {
+    const url = String(win.webContents.getURL() || '');
+    return url.includes('shot-overlay.html') || url.includes('textsel-highlight.html');
+  } catch { return false; }
 }
 
 /* ───────────────────────────────────────── OCR helper ── */
@@ -296,6 +429,36 @@ function emit(event) {
 
 /* ───────────────────────────────────── the selection run ── */
 
+/**
+ * A gesture over one of Loopback's own windows: native selection is exact
+ * there, so it wins whenever it produced text (Ctrl+C or the right-click menu
+ * copies it). When it produced NOTHING — text baked into an image, a canvas,
+ * a page that blocks selection in ways CSS cannot undo — the OCR path takes
+ * over, so the gesture still highlights and copies.
+ */
+async function runGesture(ownWinArg, action) {
+  if (ownWinArg && !ownWinArg.isDestroyed()) {
+    try {
+      if (await hasNativeSelection(ownWinArg)) return;
+    } catch {}
+  }
+  await runSelection(action);
+}
+
+/** True when the window holds a live, non-empty selection in any frame. */
+async function hasNativeSelection(win) {
+  try {
+    const frames = win.webContents.mainFrame ? win.webContents.mainFrame.framesInSubtree : [];
+    for (const frame of frames) {
+      try {
+        const text = await frame.executeJavaScript(NATIVE_SELECTION_JS);
+        if (text && String(text).trim()) return true;
+      } catch {}
+    }
+  } catch {}
+  return false;
+}
+
 async function runSelection(action) {
   const display = screen.getDisplayNearestPoint({ x: Math.round(action.x != null ? action.x : action.rect.x), y: Math.round(action.y != null ? action.y : action.rect.y) });
   const bounds = (display && display.bounds) || { x: 0, y: 0, width: 4096, height: 4096 };
@@ -346,21 +509,48 @@ function applyForcedSelection() {
   }
 }
 
-function injectForcedSelection(wc) {
-  if (!enabled || !wc || wc.isDestroyed() || forcedCss.has(wc)) return;
-  try {
-    const url = String(wc.getURL() || '');
-    if (!url.includes('textsel-highlight.html')) {
+function injectForcedSelection(wc, freshDocument) {
+  if (!enabled || !wc || wc.isDestroyed()) return;
+  /* Install the per-document hooks FIRST — a fresh webContents has no URL yet
+     (web-contents-created fires before the first load) and the dom-ready hook
+     is what brings the CSS and guards to that first document. */
+  if (!wc.__textselWatched) {
+    wc.__textselWatched = true;
+    /* dom-ready fires for every new document (first load and every
+       navigation): re-inject with the freshDocument flag so the CSS is
+       re-inserted — inserted styles die with the document that got them. */
+    wc.on('dom-ready', () => { if (enabled) injectForcedSelection(wc, true); });
+    wc.on('destroyed', () => { forcedCss.delete(wc); });
+  }
+
+  let url = '';
+  try { url = String(wc.getURL() || ''); } catch {}
+  /* No document yet — dom-ready above will do the injecting. */
+  if (!url) return;
+  if (url.includes('textsel-highlight.html')) return;
+
+  if (freshDocument) {
+    const stale = forcedCss.get(wc);
+    if (stale != null) {
+      try { if (!wc.isDestroyed()) wc.removeInsertedCSS(stale); } catch {}
+      forcedCss.delete(wc);
+    }
+  }
+
+  if (!forcedCss.has(wc)) {
+    try {
       wc.insertCSS(FORCE_SELECT_CSS).then(key => {
         if (!enabled) { try { wc.removeInsertedCSS(key); } catch {} return; }
         forcedCss.set(wc, key);
       }).catch(() => {});
-    }
-  } catch {}
-  if (!wc.__textselWatched) {
-    wc.__textselWatched = true;
-    wc.on('dom-ready', () => { if (enabled) injectForcedSelection(wc); });
-    wc.on('destroyed', () => { forcedCss.delete(wc); });
+    } catch {}
+  }
+
+  /* Pages that block selection in JavaScript get the capture-phase guards —
+     but index.html windows run src/renderer/textsel.js's own guards and Copy
+     menu already, and two menus would stack. */
+  if (!url.includes('index.html')) {
+    try { wc.executeJavaScript(FORCE_SELECT_JS, true).catch(() => {}); } catch {}
   }
 }
 
@@ -369,6 +559,15 @@ function removeForcedSelection() {
     try { if (!wc.isDestroyed()) wc.removeInsertedCSS(key); } catch {}
   }
   forcedCss.clear();
+  /* The guard script stays in the page (removing listeners is impossible from
+     outside) but flips to passive the moment the mode turns off, so the
+     page's own selectstart/copy handlers work again. */
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (w.isDestroyed()) continue;
+    try {
+      w.webContents.executeJavaScript('window.__loopbackTextSelGuard && (window.__loopbackTextSelGuard.active = false);').catch(() => {});
+    } catch {}
+  }
 }
 
 /* ───────────────────────────────────────── the watcher ── */
@@ -384,16 +583,21 @@ function tick() {
   } catch { return; }
 
   if (down && !buttonWasDown) {
-    /* Press: decide once whether this gesture belongs to Loopback's own
-       windows (native selection handles those) or to the world outside. */
-    skipGesture = overOwnWindow(pt);
+    /* Press: remember which Loopback window (if any) the gesture began on —
+       native selection is exact there and the OCR path is only its fallback.
+       Windows that draw with the mouse themselves keep their gestures. */
+    ownWin = ownWindowAt(pt);
+    skipGesture = !!ownWin && gestureOwnedBy(ownWin);
+    if (skipGesture) ownWin = null;
     if (!skipGesture) gestures.down(pt.x, pt.y, Date.now());
   } else if (down && !skipGesture) {
     gestures.move(pt.x, pt.y);
   } else if (!down && buttonWasDown) {
     if (!skipGesture) {
       const action = gestures.up(pt.x, pt.y, Date.now());
-      if (action) void runSelection(action);
+      const win = ownWin;
+      ownWin = null;
+      if (action) void runGesture(win, action);
     }
     skipGesture = false;
   }
@@ -432,6 +636,9 @@ function setEnabled(on) {
   if (enabled) {
     startWatcher();
     applyForcedSelection();
+    /* Warm the OCR helper up front: the first gesture would otherwise wait
+       for PowerShell + WinRT to boot in the middle of the user's double-click. */
+    ensureOcr();
   } else {
     stopWatcher();
     removeForcedSelection();
@@ -468,6 +675,7 @@ function stop() {
 
 module.exports = {
   FORCE_SELECT_CSS,
+  FORCE_SELECT_JS,
   POLL_MS,
   snapshot,
   setEnabled,
