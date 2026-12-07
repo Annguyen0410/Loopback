@@ -253,7 +253,8 @@ function gestureOwnedBy(win) {
 
 function ensureOcr() {
   if (ocrProc || !app.isReady()) return ocrProc;
-  const script = path.join(__dirname, 'textsel-ocr.ps1');
+  // powershell.exe cannot read inside app.asar; the packaged copy lives in app.asar.unpacked.
+  const script = path.join(__dirname, 'textsel-ocr.ps1').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
   try {
     ocrProc = spawn('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script

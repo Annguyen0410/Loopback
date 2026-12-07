@@ -54,7 +54,8 @@
     ],
     "asarUnpack": [
       "node_modules/koffi/**/*",
-      "node_modules/@koromix/**/*"
+      "node_modules/@koromix/**/*",
+      "src/main/textsel-ocr.ps1"
     ],
     "directories": {
       "buildResources": "assets"
