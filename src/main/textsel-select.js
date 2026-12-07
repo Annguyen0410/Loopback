@@ -166,6 +166,23 @@ function regionForSpan(rect, screen, padX, padY) {
   return clampToScreen(inflate(rect, Number.isFinite(padX) ? padX : 14, Number.isFinite(padY) ? padY : 18), screen);
 }
 
+/**
+ * OCR hallucinates tiny symbol tokens on background noise and UI chrome —
+ * "&", "+", "-", "e." — and they pollute the copied text. A token of 2 chars
+ * or fewer with NO letter and NO digit is never a real word. Symbol RUNS of 3+
+ * ("---", "***") can be real content and are kept.
+ */
+function isJunkToken(text) {
+  const t = String(text == null ? '' : text).trim();
+  if (t.length > 2) return false;
+  return !/[\p{L}\p{N}]/u.test(t);
+}
+
+/** The recognised words minus the junk tokens above. */
+function dropJunk(words) {
+  return (Array.isArray(words) ? words : []).filter(w => w && !isJunkToken(w.text));
+}
+
 module.exports = {
   wordRect,
   inflate,
@@ -177,5 +194,7 @@ module.exports = {
   unionRect,
   clampToScreen,
   bandAround,
-  regionForSpan
+  regionForSpan,
+  isJunkToken,
+  dropJunk
 };

@@ -592,7 +592,9 @@ async function runSelection(action) {
     console.warn('[TextSel] OCR failed:', result.error);
     return;
   }
-  const words = Array.isArray(result.words) ? result.words : [];
+  /* Junk tokens ("&", "+", "-" hallucinated on background noise or UI chrome)
+     must never reach the clipboard — they are dropped before picking. */
+  const words = select.dropJunk(Array.isArray(result.words) ? result.words : []);
   let picked = [];
   if (action.type === 'word') {
     const word = select.pickWord(words, action.x, action.y);

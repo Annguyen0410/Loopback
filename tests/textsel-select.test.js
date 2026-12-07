@@ -103,3 +103,34 @@ test('regionForSpan pads the dragged rectangle by whole-line margins, clamped', 
   assert.equal(clipped.x, 0);
   assert.equal(clipped.y, 0);
 });
+
+test('isJunkToken flags only short symbol tokens, never real words', () => {
+  assert.equal(sel.isJunkToken('&'), true);
+  assert.equal(sel.isJunkToken('+'), true);
+  assert.equal(sel.isJunkToken('-'), true);
+  assert.equal(sel.isJunkToken('e.'), false, 'a letter makes it a real token');
+  assert.equal(sel.isJunkToken('..'), true);
+  assert.equal(sel.isJunkToken('---'), false, 'symbol runs of 3+ can be real content');
+  assert.equal(sel.isJunkToken('***'), false);
+  assert.equal(sel.isJunkToken('a'), false, 'single letters can be real words');
+  assert.equal(sel.isJunkToken('10'), false);
+  assert.equal(sel.isJunkToken('request'), false);
+  assert.equal(sel.isJunkToken('K3.1'), false);
+  assert.equal(sel.isJunkToken(''), true);
+  assert.equal(sel.isJunkToken(null), true);
+});
+
+test('dropJunk removes hallucinated symbol tokens and keeps everything else', () => {
+  const words = [
+    { text: 'Claude', x: 0, y: 0, w: 40, h: 12 },
+    { text: '&', x: 50, y: 0, w: 6, h: 12 },
+    { text: 'Haiku', x: 60, y: 0, w: 30, h: 12 },
+    { text: '5.5', x: 95, y: 0, w: 18, h: 12 },
+    { text: '+', x: 120, y: 0, w: 6, h: 12 },
+    { text: 'a', x: 130, y: 0, w: 6, h: 12 }
+  ];
+  assert.deepEqual(sel.dropJunk(words).map(w => w.text), ['Claude', 'Haiku', '5.5', 'a']);
+  assert.deepEqual(sel.dropJunk([]), []);
+  assert.deepEqual(sel.dropJunk(null), []);
+  assert.deepEqual(sel.dropJunk([{ text: '---' }]).map(w => w.text), ['---']);
+});

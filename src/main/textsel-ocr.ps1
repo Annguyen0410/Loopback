@@ -197,7 +197,12 @@ function Merge-Words {
       $minArea = [Math]::Min(($o.w * $o.h), ($w.w * $w.h))
       if ($minArea -gt 0 -and $area -ge 0.5 * $minArea) {
         $dup = $true
-        if ($w.text.Length -gt $o.text.Length) { $out[$i] = $w }
+        # When the passes disagree, prefer the reading with MORE real
+        # characters (letters/digits) - not the longer string: "DeepAI" must
+        # beat "Deep.Al", and truncations still lose. Ties keep pass 1.
+        $alnumNew = ([regex]::Matches($w.text, '[A-Za-z0-9]')).Count
+        $alnumOld = ([regex]::Matches($o.text, '[A-Za-z0-9]')).Count
+        if ($alnumNew -gt $alnumOld) { $out[$i] = $w }
         break
       }
     }
