@@ -1,6 +1,6 @@
 {
   "name": "messenger-self-chat",
-  "version": "1.9.18",
+  "version": "1.9.19",
   "description": "Electron desktop app — a private chat with yourself: notes, voice notes, screenshots, plus a world monitor.",
   "main": "main.js",
   "scripts": {
