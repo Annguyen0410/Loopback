@@ -1,6 +1,6 @@
 {
   "name": "messenger-self-chat",
-  "version": "1.11.2",
+  "version": "1.11.3",
   "description": "Loopback — a private, local-first chat with yourself, with TaskOrbit automation and World Monitor workspaces.",
   "author": "An Nguyen <Annguyen0410@users.noreply.github.com>",
   "homepage": "https://annguyen0410.github.io/Loopback/",

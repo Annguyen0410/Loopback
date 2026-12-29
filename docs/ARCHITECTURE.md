@@ -1,6 +1,6 @@
 # Architecture
 
-This is the working map for Loopback 1.11.2. The goal is one desktop app with
+This is the working map for Loopback 1.11.3. The goal is one desktop app with
 clear ownership: chat, capture, monitor and the integrated TaskOrbit workspace
 share one tray, one installer and one user-data root, but do not reach into each
 other's storage or windows.
