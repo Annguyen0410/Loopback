@@ -284,6 +284,33 @@ function psQuote(value) {
  * upgrade), removes old installers and caches, then starts the newly
  * installed app again.
  */
+/**
+ * The tiny launcher that starts the install helper through `Start-Process`
+ * and exits immediately. A Windows process spawned directly with
+ * `detached: true` runs with no console attached, and Windows PowerShell 5.1
+ * exits without executing in that mode. A normal hidden launcher that hands
+ * the helper to `Start-Process` succeeds, and the helper is orphaned into its
+ * own process before Loopback quits, so it survives the app exit.
+ */
+function buildLauncherCommand({ shellPath, scriptPath }) {
+  if (!shellPath || !scriptPath) throw new Error('Launcher needs both the shell and the helper script path');
+  const args = [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-WindowStyle',
+    'Hidden',
+    '-File',
+    scriptPath
+  ];
+  const argString = args.map(value => {
+    const text = String(value);
+    return /[\s"]/.test(text) ? `"${text.replace(/"/g, '\\"')}"` : text;
+  }).join(' ');
+  return `try { Start-Process -FilePath ${psQuote(shellPath)} -ArgumentList ${psQuote(argString)} -WindowStyle Hidden -ErrorAction Stop } catch { exit 1 }`;
+}
+
 function buildInstallScript({
   installerPath,
   appExePath,
@@ -387,6 +414,7 @@ class AutoUpdater {
     this.maxFailedAttempts = options.maxFailedAttempts ?? 3;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 15000;
     this.downloadTimeoutMs = options.downloadTimeoutMs ?? 15 * 60 * 1000;
+    this.launcherWaitMs = options.launcherWaitMs ?? 5000;
 
     this.status = {
       state: this.enabled ? 'idle' : 'disabled',
@@ -1021,41 +1049,58 @@ class AutoUpdater {
     const shell = process.env.SystemRoot
       ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       : 'powershell.exe';
+    let launcherError = null;
     try {
+      const launcherCommand = buildLauncherCommand({ shellPath: shell, scriptPath });
       const child = this.spawnImpl(
         shell,
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-        { detached: true, stdio: 'ignore', windowsHide: true }
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', launcherCommand],
+        { stdio: 'ignore', windowsHide: true }
       );
       if (child && typeof child.unref === 'function') child.unref();
-      if (child && typeof child.once === 'function') {
-        child.once('error', err => {
-          this.logger('installer helper failed to start:', err && err.message);
-          if (this.persisted.installingVersion === info.latestVersion) {
-            this.persisted.installingVersion = null;
-            this.persisted.lastAttempt = null;
-            this.savePersisted();
+      const result = await new Promise(resolve => {
+        let settled = false;
+        const finish = value => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          resolve(value);
+        };
+        let timer = null;
+        try {
+          if (child && typeof child.once === 'function') {
+            child.once('exit', code => finish({ ok: code === 0, code }));
+            child.once('error', err => finish({ ok: false, error: err }));
+          } else {
+            finish({ ok: true });
           }
-          this.setStatus({
-            state: 'error',
-            latestVersion: info.latestVersion,
-            autoInstallAt: null,
-            message: `Couldn’t start the installer: ${(err && err.message) || err}`
-          });
-        });
+          timer = setTimeout(() => finish({ ok: false, error: new Error('The update launcher did not finish in time') }), this.launcherWaitMs);
+          if (timer.unref) timer.unref();
+        } catch (err) {
+          finish({ ok: false, error: err });
+        }
+      });
+      if (!result.ok) {
+        const err = result.error || new Error(`The update launcher exited with code ${result.code}`);
+        launcherError = err;
+        this.logger('installer launcher failed:', err && err.message);
       }
     } catch (err) {
+      launcherError = err;
+      this.logger('installer launcher could not start:', err && err.message);
+    }
+    if (launcherError) {
       this.persisted.installingVersion = null;
       this.persisted.lastAttempt = null;
       this.savePersisted();
-      const message = `Couldn’t start the installer: ${(err && err.message) || err}`;
+      const message = `Couldn’t start the installer: ${(launcherError && launcherError.message) || launcherError}`;
       this.setStatus({ state: 'error', latestVersion: info.latestVersion, message, autoInstallAt: null });
       return { ok: false, error: message };
     }
     this.logger(`restarting to install v${info.latestVersion}`);
     setTimeout(() => {
       try { this.onQuit(); } catch (err) { this.logger('quit callback failed:', err); }
-    }, automatic ? 50 : 300);
+    }, automatic ? 100 : 300);
     return { ok: true, installing: true, version: info.latestVersion };
   }
 }
@@ -1076,6 +1121,7 @@ module.exports = {
   checkForUpdate,
   sha256File,
   downloadAndVerify,
+  buildLauncherCommand,
   buildInstallScript,
   AutoUpdater,
   createUpdater

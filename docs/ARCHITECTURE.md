@@ -1,6 +1,6 @@
 # Architecture
 
-This is the working map for Loopback 1.11.1. The goal is one desktop app with
+This is the working map for Loopback 1.11.2. The goal is one desktop app with
 clear ownership: chat, capture, monitor and the integrated TaskOrbit workspace
 share one tray, one installer and one user-data root, but do not reach into each
 other's storage or windows.
@@ -100,7 +100,9 @@ installable. The renderer only sees status through `app:updateStatus` and
 `app:update`; its only actions are check, install and postpone, all validated
 by the role table in `ipc-policy.js`.
 
-Installation is handed to a generated PowerShell helper: it waits for all
+Installation is handed to a generated PowerShell helper, started through a
+short hidden launcher using `Start-Process` (Windows PowerShell 5.1 exits
+without running when spawned detached without a console): it waits for all
 Loopback processes to exit, runs the NSIS installer with `/S` (in-place upgrade,
 so the old version is replaced rather than installed side by side), removes
 staged installers and the old installer cache, and relaunches the app. Since a

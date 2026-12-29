@@ -14,6 +14,16 @@ function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
+function fakeChild() {
+  return {
+    unref() {},
+    once(event, callback) {
+      if (event === 'exit') setImmediate(() => callback(0, null));
+      return this;
+    }
+  };
+}
+
 function makeRelease(version, payload, overrides = {}) {
   const asset = {
     name: `Loopback-Setup-${version}.exe`,
@@ -195,6 +205,18 @@ test('downloadAndVerify streams, reports progress, verifies size and SHA-256, an
   });
 });
 
+test('buildLauncherCommand starts the helper through Start-Process and quotes tricky paths', () => {
+  const command = updater.buildLauncherCommand({
+    shellPath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    scriptPath: "C:\\Users\\O'Brien\\My Apps\\messenger-self-chat\\updates\\install-1.11.0.ps1"
+  });
+  assert.match(command, /^try \{ Start-Process -FilePath 'C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe' -ArgumentList /);
+  assert.match(command, /O''Brien/);
+  assert.match(command, /-File "C:\\Users\\O''Brien\\My Apps\\messenger-self-chat\\updates\\install-1\.11\.0\.ps1"/);
+  assert.match(command, /-WindowStyle Hidden -ErrorAction Stop \} catch \{ exit 1 \}$/);
+  assert.throws(() => updater.buildLauncherCommand({ shellPath: '', scriptPath: 'x' }), /needs both/);
+});
+
 test('buildInstallScript quotes paths and launches the silent in-place installer helper', () => {
   const script = updater.buildInstallScript({
     installerPath: "C:\\Users\\O'Brien\\AppData\\Roaming\\messenger-self-chat\\updates\\Loopback-Setup-1.11.0.exe",
@@ -240,7 +262,7 @@ test('AutoUpdater downloads a newer release, verifies it, and hands off to the h
       fetchImpl: net.fetchImpl,
       spawnImpl: (command, args, options) => {
         spawned.push({ command, args, options });
-        return { unref() {}, once() {} };
+        return fakeChild();
       },
       onStatus: status => statuses.push(status),
       onQuit: () => { quitCalls += 1; },
@@ -268,10 +290,14 @@ test('AutoUpdater downloads a newer release, verifies it, and hands off to the h
       assert.deepEqual(installResult, { ok: true, installing: true, version: '1.11.0' });
       assert.equal(spawned.length, 1);
       assert.match(spawned[0].command, /powershell\.exe$/i);
-      assert.equal(spawned[0].options.detached, true);
-      const scriptArgIndex = spawned[0].args.indexOf('-File');
-      const scriptPath = spawned[0].args[scriptArgIndex + 1];
-      assert.equal(scriptPath, path.join(dir, 'updates', 'install-1.11.0.ps1'));
+      assert.equal(spawned[0].options.detached, undefined);
+      assert.equal(spawned[0].options.windowsHide, true);
+      const commandIndex = spawned[0].args.indexOf('-Command');
+      assert.ok(commandIndex >= 0);
+      const launcherCommand = spawned[0].args[commandIndex + 1];
+      assert.match(launcherCommand, /Start-Process/);
+      const scriptPath = path.join(dir, 'updates', 'install-1.11.0.ps1');
+      assert.match(launcherCommand, /install-1\.11\.0\.ps1/);
       assert.equal(fs.existsSync(scriptPath), true);
       assert.equal(fs.readFileSync(scriptPath, 'utf8').charCodeAt(0), 0xfeff);
       const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'updates', 'state.json'), 'utf8'));
@@ -312,7 +338,7 @@ test('a successful launch of the new version clears the update state and never r
       cacheInstallerPath: path.join(dir, 'cache', 'installer.exe'),
       enabled: true,
       fetchImpl: net.fetchImpl,
-      spawnImpl: () => ({ unref() {}, once() {} }),
+      spawnImpl: () => fakeChild(),
       autoInstallDelayMs: 60000,
       startupDelayMs: 60000,
       checkIntervalMs: 60000,
@@ -358,7 +384,7 @@ test('a failed install is recorded, cooled down, stopped after three attempts, a
       fetchImpl: net.fetchImpl,
       spawnImpl: (command, args) => {
         spawnCalls.push({ command, args });
-        return { unref() {}, once() {} };
+        return fakeChild();
       },
       onStatus: () => {},
       onQuit: () => {},
@@ -439,7 +465,7 @@ test('postpone hides the automatic banner but keeps a timer and installs later w
       cacheInstallerPath: path.join(dir, 'cache', 'installer.exe'),
       enabled: true,
       fetchImpl: net.fetchImpl,
-      spawnImpl: () => ({ unref() {}, once() {} }),
+      spawnImpl: () => fakeChild(),
       now: () => clock.now,
       autoInstallDelayMs: 60000,
       startupDelayMs: 60000,

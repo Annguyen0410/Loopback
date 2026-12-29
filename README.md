@@ -88,11 +88,11 @@ Loopback is MIT-licensed and built by [An Nguyen (@Annguyen0410)](https://github
 
 ### Automatic updates
 
-Loopback 1.11.0 and newer keeps the installed Windows app up to date by itself:
+Loopback 1.11.2 and newer keeps the installed Windows app up to date by itself:
 
 1. On launch (after a short delay) and every 6 hours, the main process asks the GitHub Releases API for the latest `desktop-v*` release. Only the app version is compared — no chat content, files or identifiers are sent.
 2. When the release is newer, the installer is downloaded over HTTPS from GitHub into `%APPDATA%\messenger-self-chat\updates`, streamed to a `.part` file, and checked against the SHA-256 digest published by GitHub. A mismatch, wrong size or non-GitHub redirect aborts the update and deletes the partial file.
-3. When verified, a small banner shows a 10-second countdown. At the end (or on **Install & restart**) Loopback closes, a hidden PowerShell helper waits for the app to exit, runs the NSIS installer silently (`/S`), which upgrades the old installation in place, removes the staged installer and the old NSIS installer cache, then relaunches the new version. **Later** postpones the restart for 2 hours.
+3. When verified, a small banner shows a 10-second countdown. At the end (or on **Install & restart**) Loopback closes, a hidden PowerShell helper waits for the app to exit, runs the NSIS installer silently (`/S`), which upgrades the old installation in place, removes the staged installer and the old NSIS installer cache, then relaunches the new version. **Later** postpones the restart for 2 hours. The helper is started through a short hidden `Start-Process` launcher: Windows PowerShell 5.1 exits without running when spawned as a detached console-less process, which would otherwise leave the update half-finished.
 4. Once the new version is running, its version is no longer older than the release, so the prompt does not come back. If an installer attempt fails and the old version returns, the failure is recorded in `updates\state.json`: automatic retries cool down for 30 minutes and stop after three attempts; **Settings → Updates → Check for updates** (or the tray menu) always retries manually.
 
 The renderer can only read status, request a check, install an already verified update, or postpone it; it cannot choose a URL, file path or command. Automatic updates are disabled when running from source, in packaged smoke tests, for the portable wrapper, or with `LOOPBACK_DISABLE_AUTO_UPDATE=1`.
@@ -100,7 +100,7 @@ The renderer can only read status, request a check, install an already verified 
 Silent manual upgrade from PowerShell:
 
 ```powershell
-Start-Process ".\Loopback-Setup-1.11.1.exe" -ArgumentList "/S" -Wait
+Start-Process ".\Loopback-Setup-1.11.2.exe" -ArgumentList "/S" -Wait
 ```
 
 Check the installed version:
