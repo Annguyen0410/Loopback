@@ -134,7 +134,7 @@ export function renderGDACS(items) {
     html += '<div class="gdacs-row">' +
       '<span class="gdacs-level ' + cls + '" title="' + escAttr((it.severity || "unknown") + " — " + (it.kind || "")) + '">' + esc(it.icon || "⚠") + "</span>" +
       '<span class="gdacs-title"><a href="' + href + '" target="_blank" rel="noopener">' + esc(splitGdacsTitle(it.title).title) + "</a></span>" +
-      '<span class="gdacs-meta">' + meta + "</span></div>";
+      '<span class="gdacs-meta">' + esc(meta) + "</span></div>";
   }
   el.innerHTML = html;
   // Orange counts half a step so a wave of flood warnings still moves the dial.

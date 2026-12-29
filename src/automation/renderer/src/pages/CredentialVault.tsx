@@ -101,8 +101,12 @@ export default function CredentialVault() {
 
   const reload = useCallback(async () => {
     const res = await window.api.credentials.list()
-    if (res.ok && res.data) setProviders(res.data)
-    else setError(res.error ?? 'Unknown error')
+    if (res.ok && res.data) {
+      setProviders(res.data)
+      setError(null)
+    } else {
+      setError(res.error ?? 'Unknown error')
+    }
   }, [])
 
   useEffect(() => {
@@ -153,8 +157,10 @@ export default function CredentialVault() {
       hideSecret(id)
       return
     }
+    setError(null)
     const res = await window.api.credentials.reveal(id)
     if (res.ok && res.data !== undefined) {
+      setError(null)
       setRevealed((prev) => ({ ...prev, [id]: res.data as string }))
       if (security.autoHideSecrets) {
         const timer = window.setTimeout(() => {
@@ -169,6 +175,7 @@ export default function CredentialVault() {
   }
 
   const handleCopy = async (id: string) => {
+    setError(null)
     let secret = revealed[id]
     if (secret === undefined) {
       const res = await window.api.credentials.reveal(id)
@@ -178,7 +185,12 @@ export default function CredentialVault() {
       }
       secret = res.data
     }
-    await navigator.clipboard.writeText(secret)
+    try {
+      await navigator.clipboard.writeText(secret)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not copy the secret to the clipboard')
+      return
+    }
     // Main process wipes the clipboard later — only if it still holds the secret.
     const guard = await window.api.credentials.guardClipboard(secret, security.clipboardClearSeconds * 1000)
     const armed = guard.ok ? (guard.data ?? 0) : 0
@@ -190,6 +202,7 @@ export default function CredentialVault() {
 
   const handleDeleteCredential = async (id: string) => {
     if (!window.confirm(t('vault.confirmDeleteCredential'))) return
+    setError(null)
     hideSecret(id)
     const res = await window.api.credentials.delete(id)
     if (res.ok) void reload()
@@ -198,12 +211,14 @@ export default function CredentialVault() {
 
   const handleDeleteProvider = async (id: string) => {
     if (!window.confirm(t('vault.confirmDeleteProvider'))) return
+    setError(null)
     const res = await window.api.providers.delete(id)
     if (res.ok) void reload()
     else setError(res.error ?? 'Unknown error')
   }
 
   const handleSubmit = async () => {
+    if (busy) return
     setError(null)
     if (!form.identifier.trim() || !form.secret.trim()) {
       setError('Identifier and secret are required')
@@ -219,13 +234,18 @@ export default function CredentialVault() {
       url: form.url.trim() || undefined,
       notes: form.notes.trim() || undefined
     }
-    const res = await window.api.credentials.create(input)
-    if (res.ok) {
-      setForm(EMPTY_FORM)
-      setShowForm(false)
-      void reload()
-    } else {
-      setError(res.error ?? 'Unknown error')
+    setBusy(true)
+    try {
+      const res = await window.api.credentials.create(input)
+      if (res.ok) {
+        setForm(EMPTY_FORM)
+        setShowForm(false)
+        void reload()
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -242,7 +262,7 @@ export default function CredentialVault() {
   }
 
   const handleUpdate = async () => {
-    if (!edit) return
+    if (!edit || busy) return
     setError(null)
     if (!edit.identifier.trim()) {
       setError('Identifier is required')
@@ -256,19 +276,25 @@ export default function CredentialVault() {
       url: edit.url.trim(),
       notes: edit.notes.trim()
     }
-    const res = await window.api.credentials.update(input)
-    if (res.ok) {
-      hideSecret(edit.id)
-      setEdit(null)
-      setNotice(t('vault.updated'))
-      window.setTimeout(() => setNotice(null), 2500)
-      void reload()
-    } else {
-      setError(res.error ?? 'Unknown error')
+    setBusy(true)
+    try {
+      const res = await window.api.credentials.update(input)
+      if (res.ok) {
+        hideSecret(edit.id)
+        setEdit(null)
+        setNotice(t('vault.updated'))
+        window.setTimeout(() => setNotice(null), 2500)
+        void reload()
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
   const handleExport = async () => {
+    if (busy) return
     setError(null)
     setBackupMessage(null)
     if (!passphrase) {
@@ -276,22 +302,26 @@ export default function CredentialVault() {
       return
     }
     setBusy(true)
-    const res = await window.api.vault.export(passphrase)
-    setBusy(false)
-    if (res.ok && res.data) {
-      setBackupMessage(
-        t('vault.exportDone', {
-          credentials: res.data.credentials,
-          providers: res.data.providers,
-          path: res.data.path
-        })
-      )
-    } else {
-      setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.vault.export(passphrase)
+      if (res.ok && res.data) {
+        setBackupMessage(
+          t('vault.exportDone', {
+            credentials: res.data.credentials,
+            providers: res.data.providers,
+            path: res.data.path
+          })
+        )
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
   const handleImport = async () => {
+    if (busy) return
     setError(null)
     setBackupMessage(null)
     if (!passphrase) {
@@ -299,15 +329,18 @@ export default function CredentialVault() {
       return
     }
     setBusy(true)
-    const res = await window.api.vault.import(passphrase)
-    setBusy(false)
-    if (res.ok && res.data) {
-      setBackupMessage(
-        t('vault.importDone', { credentialsCreated: res.data.credentialsCreated, credentialsSkipped: res.data.credentialsSkipped })
-      )
-      void reload()
-    } else {
-      setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.vault.import(passphrase)
+      if (res.ok && res.data) {
+        setBackupMessage(
+          t('vault.importDone', { credentialsCreated: res.data.credentialsCreated, credentialsSkipped: res.data.credentialsSkipped })
+        )
+        void reload()
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -404,7 +437,7 @@ export default function CredentialVault() {
             </label>
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" onClick={() => void handleSubmit()}>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void handleSubmit()}>
               {t('common.save')}
             </button>
             <button className="btn" onClick={() => setShowForm(false)}>
@@ -417,6 +450,7 @@ export default function CredentialVault() {
       <input
         className="search-input"
         type="text"
+        aria-label={t('vault.searchPlaceholder')}
         placeholder={t('vault.searchPlaceholder')}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
@@ -492,10 +526,16 @@ export default function CredentialVault() {
                       />
                     </div>
                     <div className="btn-row">
-                      <button className="btn btn-sm btn-primary" onClick={() => void handleUpdate()}>
+                      <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => void handleUpdate()}>
                         {t('common.save')}
                       </button>
-                      <button className="btn btn-sm" onClick={() => setEdit(null)}>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setEdit(null)
+                          setError(null)
+                        }}
+                      >
                         {t('common.cancel')}
                       </button>
                       <span className="muted small-hint" style={{ margin: 0 }}>
@@ -516,6 +556,7 @@ export default function CredentialVault() {
         <div className="inline-row">
           <input
             type="password"
+            aria-label={t('vault.passphrase')}
             placeholder={t('vault.passphrase')}
             value={passphrase}
             onChange={(e) => setPassphrase(e.target.value)}

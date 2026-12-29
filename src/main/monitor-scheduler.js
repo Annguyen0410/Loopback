@@ -71,6 +71,7 @@ function createMonitorScheduler({
       timer: null,
       controller: null,
       inFlight: false,
+      generation: 0,
       lastOk: null,
       lastErr: '',
       failures: 0,
@@ -120,16 +121,18 @@ function createMonitorScheduler({
     feed.inFlight = true;
     feed.attempts++;
     feed.lastAttempt = now();
-    feed.controller = new AbortController();
+    const generation = feed.generation;
+    const controller = new AbortController();
+    feed.controller = controller;
     const budget = (typeof timeoutMs === 'number' ? timeoutMs : timeoutMs[feed.name]) || FEED_TIMEOUT_MS;
     const deadline = setTimer(() => {
-      try { feed.controller.abort(); } catch { /* already gone */ }
+      try { controller.abort(); } catch { /* already gone */ }
     }, budget);
     if (deadline && typeof deadline.unref === 'function') deadline.unref();
 
     try {
-      const data = await loader({ signal: feed.controller.signal });
-      if (!running) return; // stopped while the request was in flight: never push into a closed window
+      const data = await loader({ signal: controller.signal });
+      if (!running || feed.generation !== generation) return; // stopped/replaced while in flight
       if (data == null) throw new Error('empty');
       /* Data that resolved after the deadline still goes out: the deadline only exists to stop a hung
          cycle, and a partial multi-source round (news) is real data, not a failure to discard. */
@@ -138,18 +141,22 @@ function createMonitorScheduler({
       send(feed.name, data);
       setStatus(feed, 'LIVE');
     } catch (err) {
-      if (!running) return;
+      if (!running || feed.generation !== generation) return;
       feed.failures = Math.min(6, feed.failures + 1);
-      const message = feed.controller.signal.aborted ? 'timeout' : String((err && err.message) || err);
+      const message = controller.signal.aborted ? 'timeout' : String((err && err.message) || err);
       const stale = feed.lastOk != null && now() - feed.lastOk < 20 * 60 * 1000;
       setStatus(feed, stale ? 'STALE' : 'OFFLINE', message);
     } finally {
       clearTimer(deadline);
-      feed.inFlight = false;
-      feed.controller = null;
-      if (running) {
-        const backoff = Math.min(MAX_BACKOFF_MS, cadence[feed.name] * Math.pow(2, feed.failures));
-        schedule(feed, backoff);
+      /* A stopped-and-restarted scheduler may already have a new tick in
+         charge of this feed; never let the aborted tick clobber its state. */
+      if (feed.generation === generation) {
+        feed.inFlight = false;
+        feed.controller = null;
+        if (running) {
+          const backoff = Math.min(MAX_BACKOFF_MS, cadence[feed.name] * Math.pow(2, feed.failures));
+          schedule(feed, backoff);
+        }
       }
     }
   }
@@ -166,6 +173,7 @@ function createMonitorScheduler({
     stop() {
       running = false;
       for (const feed of feeds.values()) {
+        feed.generation++;
         if (feed.timer) { clearTimer(feed.timer); feed.timer = null; }
         if (feed.controller) { try { feed.controller.abort(); } catch { /* already gone */ } }
         feed.controller = null;

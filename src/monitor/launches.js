@@ -7,7 +7,7 @@
  * invents a launch or a countdown.
  */
 
-import { $, esc, safeHref } from "./utils.js";
+import { $, esc, escAttr, safeHref } from "./utils.js";
 import { fetchJSON } from "./net.js";
 
 const URL = "https://ll.thespacedevs.com/2.2.0/launch/upcoming/?limit=5";
@@ -60,7 +60,7 @@ function render() {
     const pad = (launch.pad && ((launch.pad.location && launch.pad.location.name) || launch.pad.name)) || "";
     const link = safeHref(launch.url || launch.infoURL || "https://thespacedevs.com/llapi");
     html += '<div class="launch-row">' +
-      '<span class="launch-time" data-net="' + esc(launch.net || "") + '" data-status="' + esc(status) + '" style="color:' + color + '">' + esc(countdown(launch.net, status)) + "</span>" +
+      '<span class="launch-time" data-net="' + escAttr(launch.net || "") + '" data-status="' + escAttr(status) + '" style="color:' + color + '">' + esc(countdown(launch.net, status)) + "</span>" +
       '<span class="launch-main"><a href="' + link + '" target="_blank" rel="noopener">' + esc(launch.name || "Unnamed launch") + "</a>" +
       '<span class="launch-meta">' + esc(provider) + (pad ? " · " + esc(pad) : "") + "</span></span>" +
       "</div>";

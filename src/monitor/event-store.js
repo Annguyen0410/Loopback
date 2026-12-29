@@ -17,7 +17,7 @@ import {
   summariseEventCounts
 } from "./event-model.mjs";
 
-const KEY = "wm_events_v2";
+const KEY = "wm_events_v3";
 const PERSIST_MAX = 260;
 const listeners = new Set();
 let events = load();

@@ -152,19 +152,31 @@ app.whenReady().then(async () => {
     check('phone server started', !!(enabled && enabled.ok && enabled.data.running))
     const phonePort = enabled && enabled.data ? enabled.data.port : 0
     const phoneToken = enabled && enabled.data ? String(enabled.data.token || '') : ''
-    const encodedToken = encodeURIComponent(phoneToken)
+    const phoneHost = (() => {
+      try { return new URL(enabled.data.url).hostname } catch { return '127.0.0.1' }
+    })()
     check('port fallback past a busy 8787', phonePort >= 8788 && phonePort <= 8799, String(phonePort))
     check('phone token issued', phoneToken.length >= 16)
 
-    const wrong = await httpGet(`http://127.0.0.1:${phonePort}/api/state?t=wrong`)
-    check('wrong token is 401', wrong.status === 401, String(wrong.status))
-    const right = await httpGet(`http://127.0.0.1:${phonePort}/api/state?t=${encodedToken}`)
-    check('right token returns state', right.status === 200, String(right.status))
+    const phoneGet = (token) => new Promise((resolve) => {
+      const req = http.get({
+        host: phoneHost,
+        port: phonePort,
+        path: '/api/state',
+        headers: { Authorization: `Bearer ${token}` }
+      }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode || 0)) })
+      req.on('error', () => resolve(0))
+      req.setTimeout(2000, () => { req.destroy(); resolve(0) })
+    })
+    const wrong = await phoneGet('wrong')
+    check('wrong token is 401', wrong === 401, String(wrong))
+    const right = await phoneGet(phoneToken)
+    check('right token returns state', right === 200, String(right))
     const disabled = await win.webContents.executeJavaScript('window.automationApi.remote.setEnabled(false)')
     check('phone server stopped', !!(disabled && disabled.ok && disabled.data.running === false))
     await delay(300)
-    const afterStop = await httpGet(`http://127.0.0.1:${phonePort}/api/state?t=${encodedToken}`)
-    check('port closed after disable', afterStop.status === 0, String(afterStop.status))
+    const afterStop = await phoneGet(phoneToken)
+    check('port closed after disable', afterStop === 0, String(afterStop))
     blocker.close()
 
     // A chat page's bridge must not expose vault channels. This asserts the

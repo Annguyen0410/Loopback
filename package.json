@@ -1,7 +1,13 @@
 {
   "name": "messenger-self-chat",
-  "version": "1.9.21",
-  "description": "Electron desktop app — a private chat with yourself: notes, voice notes, screenshots, plus a world monitor.",
+  "version": "1.10.0",
+  "description": "Loopback — a private, local-first chat with yourself, with TaskOrbit automation and World Monitor workspaces.",
+  "author": "An Nguyen <Annguyen0410@users.noreply.github.com>",
+  "homepage": "https://annguyen0410.github.io/Loopback/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Annguyen0410/Loopback.git"
+  },
   "main": "main.js",
   "scripts": {
     "start": "electron .",

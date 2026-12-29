@@ -2,6 +2,7 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import QRCode from 'qrcode'
 import { iconPath } from '../adapters/host'
 import type { RemoteInfo } from '@shared/types'
@@ -31,14 +32,21 @@ function lanIp(): string {
   return '127.0.0.1'
 }
 
-function readIcon(): Buffer | null {
+function readIcon(name = 'icon.png'): Buffer | null {
   const file = iconPath()
   if (!file) return null
   try {
-    return readFileSync(file)
+    return readFileSync(name === 'icon.png' ? file : join(dirname(file), name))
   } catch {
     return null
   }
+}
+
+const ICON_ROUTES: Record<string, string> = {
+  '/icon.png': 'icon.png',
+  '/icon-192.png': 'icon-192.png',
+  '/icon-512.png': 'icon-512.png',
+  '/icon-maskable-512.png': 'icon-maskable-512.png'
 }
 
 /** Slim routine payload for the phone (no history — it polls every few seconds). */
@@ -73,8 +81,14 @@ function json(res: ServerResponse, code: number, obj: unknown): void {
   res.end(JSON.stringify(obj))
 }
 
-function send(res: ServerResponse, code: number, type: string, body: string | Buffer): void {
-  res.writeHead(code, { 'Content-Type': type })
+function send(
+  res: ServerResponse,
+  code: number,
+  type: string,
+  body: string | Buffer,
+  headers: Record<string, string> = {}
+): void {
+  res.writeHead(code, { 'Content-Type': type, ...headers })
   res.end(body)
 }
 
@@ -115,6 +129,11 @@ const rateBuckets = new Map<string, { count: number; resetAt: number }>()
 function rateLimited(req: IncomingMessage): boolean {
   const ip = req.socket.remoteAddress || 'unknown'
   const now = Date.now()
+  if (rateBuckets.size > 256) {
+    for (const [key, entry] of rateBuckets) {
+      if (entry.resetAt <= now) rateBuckets.delete(key)
+    }
+  }
   const bucket = rateBuckets.get(ip)
   if (!bucket || bucket.resetAt <= now) {
     rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS })
@@ -124,13 +143,17 @@ function rateLimited(req: IncomingMessage): boolean {
   return bucket.count > RATE_LIMIT
 }
 
+function bearerToken(req: IncomingMessage): string {
+  const header = String(req.headers.authorization || '')
+  return /^Bearer\s+/i.test(header) ? header.replace(/^Bearer\s+/i, '').trim() : ''
+}
+
 async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   if (rateLimited(req)) {
     return json(res, 429, { ok: false, error: 'rate-limited' })
   }
   const token = getConfig().remote.token
-  const url = new URL(req.url ?? '/', 'http://x')
-  if (!token || !sameToken(url.searchParams.get('t') ?? '', token)) {
+  if (!token || !sameToken(bearerToken(req), token)) {
     return json(res, 401, { ok: false, error: 'unauthorized' })
   }
 
@@ -206,13 +229,24 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
     if (path.startsWith('/api/')) return await handleApi(req, res, path)
     if (path === '/' || path === '/index.html') {
-      return send(res, 200, 'text/html; charset=utf-8', appHtml(getConfig().appearance.language))
+      return send(res, 200, 'text/html; charset=utf-8', appHtml(getConfig().appearance.language), {
+        'Cache-Control': 'no-cache'
+      })
     }
-    if (path === '/manifest.webmanifest') return send(res, 200, 'application/manifest+json', manifest())
-    if (path === '/sw.js') return send(res, 200, 'text/javascript', serviceWorker())
-    if (path === '/icon.png') {
-      const icon = readIcon()
-      return icon ? send(res, 200, 'image/png', icon) : send(res, 404, 'text/plain', 'no icon')
+    if (path === '/manifest.webmanifest') {
+      return send(res, 200, 'application/manifest+json', manifest(), { 'Cache-Control': 'no-cache' })
+    }
+    if (path === '/sw.js') {
+      return send(res, 200, 'text/javascript', serviceWorker(), {
+        'Cache-Control': 'no-cache',
+        'Service-Worker-Allowed': '/'
+      })
+    }
+    if (path in ICON_ROUTES) {
+      const icon = readIcon(ICON_ROUTES[path])
+      return icon
+        ? send(res, 200, 'image/png', icon, { 'Cache-Control': 'public, max-age=86400' })
+        : send(res, 404, 'text/plain', 'no icon')
     }
     return send(res, 404, 'text/plain', 'not found')
   } catch (err) {
@@ -221,14 +255,34 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
 }
 
-function stopServer(): void {
-  if (server) server.close()
+async function closeServer(): Promise<void> {
+  const current = server
   server = null
   running = false
+  lastError = undefined
+  if (!current) return
+  await new Promise<void>((resolve) => {
+    try {
+      current.close(() => resolve())
+    } catch {
+      resolve()
+    }
+  })
 }
 
-function startServer(port: number): Promise<void> {
-  stopServer()
+let remoteQueue: Promise<void> = Promise.resolve()
+
+function serializeRemote<T>(task: () => Promise<T>): Promise<T> {
+  const run = remoteQueue.then(task, task)
+  remoteQueue = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
+async function startServerLocked(port: number): Promise<void> {
+  await closeServer()
   rateBuckets.clear()
   return new Promise((resolve) => {
     const first = Number.isFinite(port) && port >= 1024 && port <= 65535 ? Math.trunc(port) : 8787
@@ -248,7 +302,10 @@ function startServer(port: number): Promise<void> {
         log.error(`remote server error: ${lastError}`)
         resolve()
       })
-      s.listen(candidate, '0.0.0.0', () => {
+      /* Bind only the LAN address the QR link advertises, not every interface
+         (VPN/public adapters included). When there is no LAN address this is
+         loopback, so nothing is exposed by accident. */
+      s.listen(candidate, lanIp(), () => {
         running = true
         lastError = undefined
         server = s
@@ -273,14 +330,16 @@ function ensureToken(): string {
   return token
 }
 
-export async function applyRemoteConfig(): Promise<void> {
-  const cfg = getConfig().remote
-  if (cfg.enabled) {
-    ensureToken()
-    await startServer(cfg.port || 8787)
-  } else {
-    stopServer()
-  }
+export function applyRemoteConfig(): Promise<void> {
+  return serializeRemote(async () => {
+    const cfg = getConfig().remote
+    if (cfg.enabled) {
+      ensureToken()
+      await startServerLocked(cfg.port || 8787)
+    } else {
+      await closeServer()
+    }
+  })
 }
 
 async function info(): Promise<RemoteInfo> {
@@ -334,5 +393,5 @@ export async function rotateRemoteToken(): Promise<RemoteInfo> {
 }
 
 export function stopRemoteServer(): void {
-  stopServer()
+  void serializeRemote(() => closeServer())
 }

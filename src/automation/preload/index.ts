@@ -250,10 +250,6 @@ const api = {
       let settled = false
       const unsubscribe = subscribe<PromptForgeStreamEvent>(PUSH.promptForgeEvent, (event) => {
         if (event.streamId !== streamId) return
-        if (event.model) {
-          callbacks.onModel?.(event.model)
-          return
-        }
         if (event.error) {
           if (settled) return
           settled = true
@@ -261,8 +257,12 @@ const api = {
           callbacks.onError(event.error)
           return
         }
+        if (event.model) {
+          callbacks.onModel?.(event.model)
+          return
+        }
         if (typeof event.delta === 'string' && event.delta) callbacks.onChunk(event.delta, event.full ?? '')
-        if (!settled && (event.aborted || typeof event.full === 'string')) {
+        if (!settled && (event.done || event.aborted)) {
           settled = true
           unsubscribe()
           callbacks.onDone(event.full ?? '', Boolean(event.aborted))
@@ -308,7 +308,9 @@ const api = {
     onRoutineLog: (callback: (data: { accountId: string; line: string }) => void): (() => void) =>
       subscribe(PUSH.routineLog, callback),
     onClickerStatus: (callback: (status: AutoClickerStatus) => void): (() => void) =>
-      subscribe(PUSH.clickerStatus, callback)
+      subscribe(PUSH.clickerStatus, callback),
+    onKeyerStatus: (callback: (status: KeyPresserStatus) => void): (() => void) =>
+      subscribe(PUSH.keyerStatus, callback)
   }
 }
 

@@ -164,14 +164,14 @@ export function solarToLunar(dd, mm, yy) {
   return { day, month, year, leap };
 }
 
-/* ---------- Can chi (thiên can / địa chi) for a lunar year ---------- */
+/* ---------- Element + zodiac animal for a lunar year (English) ---------- */
 
-const CAN = ["Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ", "Canh", "Tân", "Nhâm", "Quý"];
-const CHI = ["Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi"];
+const ELEMENTS = ["Wood", "Fire", "Earth", "Metal", "Water"];
+const ZODIAC = ["Rat", "Ox", "Tiger", "Rabbit", "Dragon", "Snake", "Horse", "Goat", "Monkey", "Rooster", "Dog", "Pig"];
 
 export function canChiYear(lunarYear) {
   const n = ((lunarYear - 4) % 60 + 60) % 60;
-  return CAN[n % 10] + " " + CHI[n % 12];
+  return ELEMENTS[Math.floor((n % 10) / 2)] + " " + ZODIAC[n % 12];
 }
 
 /* ---------- Moon phase (illumination, age, phase name) ---------- */

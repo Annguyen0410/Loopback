@@ -174,6 +174,7 @@ export function getPromptForgeState(): PromptForgeState {
 
 export function setPromptForgeSettings(patch: Partial<StoredSettings>): PromptForgeState {
   const state = load()
+  const previousBase = baseUrlOf(state.settings)
   state.settings = {
     ...state.settings,
     ...(patch.baseUrl === undefined ? {} : { baseUrl: patch.baseUrl }),
@@ -183,6 +184,10 @@ export function setPromptForgeSettings(patch: Partial<StoredSettings>): PromptFo
     ...(patch.onboardingComplete === undefined ? {} : { onboardingComplete: patch.onboardingComplete })
   }
   save(state)
+  if (baseUrlOf(state.settings) !== previousBase) {
+    modelCache = []
+    modelCacheAt = 0
+  }
   return { ...state, settings: publicSettings(state) }
 }
 
@@ -195,6 +200,8 @@ export function setPromptForgeApiKey(key: string | null): PromptForgeState {
   } else {
     setState(API_KEY_KEY, '')
   }
+  modelCache = []
+  modelCacheAt = 0
   save(state)
   log.info(trimmed ? 'api key saved' : 'api key removed')
   // With a fresh key, pick a free model straight away so the user never has to
@@ -317,11 +324,11 @@ async function readError(response: Response): Promise<string> {
   return `HTTP ${response.status}${hint}${detail ? ` — ${detail}` : ''}`
 }
 
-function headers(key: string): Record<string, string> {
+function headers(key: string, accept = 'application/json'): Record<string, string> {
   return {
     Authorization: `Bearer ${key}`,
     'Content-Type': 'application/json',
-    Accept: 'application/json',
+    Accept: accept,
     'HTTP-Referer': 'https://taskorbit.app',
     'X-Title': 'TaskOrbit PromptForge'
   }
@@ -439,41 +446,69 @@ export function pickFreeModel(models: PromptForgeModel[], exclude?: string): str
   )[0].id
 }
 
+function providerSignature(): string {
+  const settings = load().settings
+  try {
+    return `${baseUrlOf(settings)}|${apiKey()}`
+  } catch {
+    return `${baseUrlOf(settings)}|nokey`
+  }
+}
+
+let refreshInFlight: { signature: string; promise: Promise<PromptForgeRefreshResult> } | null = null
+
 /**
  * Refresh the provider catalogue, keep the default model on a free one and
  * repair sessions that point at a model which vanished or became paid.
  */
-export async function refreshPromptForgeModels(): Promise<PromptForgeRefreshResult> {
-  const state = load()
-  const models = await fetchModels(true)
-  const freeIds = new Set(models.filter((model) => model.free).map((model) => model.id))
-  const allIds = new Set(models.map((model) => model.id))
-  let modelChanged = false
+export function refreshPromptForgeModels(): Promise<PromptForgeRefreshResult> {
+  const signature = providerSignature()
+  if (refreshInFlight && refreshInFlight.signature === signature) return refreshInFlight.promise
+  const promise = (async (): Promise<PromptForgeRefreshResult> => {
+    const models = await fetchModels(true)
+    // Re-load after the network call so edits made while we waited (new chats,
+    // rules, plugins, settings) are never overwritten by a stale snapshot.
+    const state = load()
+    if (providerSignature() !== signature) {
+      // Base URL or API key changed mid-refresh — don't apply this catalogue.
+      return { state: { ...state, settings: publicSettings(state) }, models, modelChanged: false }
+    }
+    const freeIds = new Set(models.filter((model) => model.free).map((model) => model.id))
+    const allIds = new Set(models.map((model) => model.id))
+    let modelChanged = false
 
-  if (state.settings.autoFreeModel && freeIds.size > 0) {
-    const previous = state.settings.defaultModel
-    const next = freeIds.has(previous) ? previous : pickFreeModel(models)
-    if (next && next !== previous) {
-      state.settings.defaultModel = next
-      modelChanged = true
+    if (state.settings.autoFreeModel && freeIds.size > 0) {
+      const previous = state.settings.defaultModel
+      const next = freeIds.has(previous) ? previous : pickFreeModel(models)
+      if (next && next !== previous) {
+        state.settings.defaultModel = next
+        modelChanged = true
+      }
+      if (next) {
+        state.sessions = state.sessions.map((session) => {
+          const current = session.model.trim()
+          if (!current || current === previous || !allIds.has(current) || !freeIds.has(current)) {
+            return { ...session, model: next }
+          }
+          return session
+        })
+      }
+      if (state.settings.enchanterModel && !freeIds.has(state.settings.enchanterModel)) {
+        state.settings.enchanterModel = ''
+      }
     }
-    if (next) {
-      state.sessions = state.sessions.map((session) => {
-        const current = session.model.trim()
-        if (!current || current === previous || !allIds.has(current) || !freeIds.has(current)) {
-          return { ...session, model: next }
-        }
-        return session
-      })
-    }
-    if (state.settings.enchanterModel && !freeIds.has(state.settings.enchanterModel)) {
-      state.settings.enchanterModel = ''
-    }
+
+    state.settings.modelCheckedAt = Date.now()
+    save(state)
+    return { state: { ...state, settings: publicSettings(state) }, models, modelChanged }
+  })()
+  const entry = { signature, promise }
+  refreshInFlight = entry
+  const clear = (): void => {
+    if (refreshInFlight === entry) refreshInFlight = null
   }
-
-  state.settings.modelCheckedAt = Date.now()
-  save(state)
-  return { state: { ...state, settings: publicSettings(state) }, models, modelChanged }
+  void promise.then(clear, clear)
+  return promise
 }
 
 let modelWatcher: NodeJS.Timeout | null = null
@@ -666,7 +701,7 @@ export async function runPromptForgeChat(
   const openStream = (target: string): Promise<Response> =>
     fetch(`${base}/chat/completions`, {
       method: 'POST',
-      headers: headers(apiKey()),
+      headers: headers(apiKey(), 'text/event-stream'),
       body: JSON.stringify({ model: target, messages, stream: true, max_tokens: CHAT_MAX_TOKENS }),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)])
     })
@@ -704,30 +739,43 @@ export async function runPromptForgeChat(
     const decoder = new TextDecoder()
     let buffer = ''
 
+    const handleLine = (line: string): void => {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith('data:')) return
+      const payload = trimmed.slice(5).trim()
+      if (!payload || payload === '[DONE]') return
+      let parsed: {
+        choices?: { delta?: { content?: string }; message?: { content?: string } }[]
+        error?: { message?: string } | string
+      }
+      try {
+        parsed = JSON.parse(payload)
+      } catch {
+        // Ignore keep-alive or partial frames; the next read completes them.
+        return
+      }
+      if (parsed.error) {
+        throw new Error(typeof parsed.error === 'string' ? parsed.error : parsed.error.message || 'Stream error')
+      }
+      const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
+      if (delta) {
+        full += delta
+        hooks.onDelta(delta, full)
+      }
+    }
+
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith('data:')) continue
-        const payload = trimmed.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: { delta?: { content?: string }; message?: { content?: string } }[]
-          }
-          const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
-          if (delta) {
-            full += delta
-            hooks.onDelta(delta, full)
-          }
-        } catch {
-          // Ignore keep-alive or partial frames; the next read completes them.
-        }
-      }
+      for (const line of lines) handleLine(line)
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) handleLine(buffer)
+    if (!controller.signal.aborted && !full.trim()) {
+      throw new Error('The model returned an empty response.')
     }
     hooks.onDone(full, controller.signal.aborted)
   } catch (err) {

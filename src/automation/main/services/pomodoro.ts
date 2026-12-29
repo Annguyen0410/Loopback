@@ -44,20 +44,42 @@ function fresh(): Session {
 }
 
 function restore(): Session {
-  const s = getState<Session>(KEY)
-  if (s && typeof s.phase === 'string' && Number.isFinite(s.remainingMs)) {
-    // A phase that ended while the app was closed is finished silently on load;
-    // one still running picks its clock back up from the stored wall-clock end.
-    if (s.running && Number.isFinite(s.endsAt as number)) {
-      if ((s.endsAt as number) <= Date.now()) {
-        const next = fresh()
-        next.completedWork = Number.isFinite(s.completedWork) ? s.completedWork : 0
-        return next
-      }
-    }
-    return { ...s }
+  const raw = getState<Partial<Session>>(KEY)
+  if (!raw || typeof raw !== 'object') return fresh()
+  const phase: PomodoroPhase = raw.phase === 'work' || raw.phase === 'short' || raw.phase === 'long' ? raw.phase : 'work'
+  const completedWork =
+    typeof raw.completedWork === 'number' && Number.isFinite(raw.completedWork)
+      ? Math.max(0, Math.trunc(raw.completedWork))
+      : 0
+  let running = raw.running === true
+  let endsAt = typeof raw.endsAt === 'number' && Number.isFinite(raw.endsAt) ? raw.endsAt : null
+  if (running && endsAt === null) {
+    running = false
   }
-  return fresh()
+  if (running && endsAt !== null && endsAt <= Date.now()) {
+    // Apply the phase transition that happened while the app was closed,
+    // silently (no notifications for a session the user did not watch).
+    let nextCompleted = completedWork
+    let nextPhase: PomodoroPhase
+    if (phase === 'work') {
+      nextCompleted += 1
+      nextPhase = nextCompleted % LONG_EVERY === 0 ? 'long' : 'short'
+    } else {
+      nextPhase = 'work'
+    }
+    return { phase: nextPhase, running: false, remainingMs: phaseMs(nextPhase), endsAt: null, completedWork: nextCompleted }
+  }
+  let remainingMs = running && endsAt !== null ? Math.max(0, endsAt - Date.now()) : raw.remainingMs
+  if (typeof remainingMs !== 'number' || !Number.isFinite(remainingMs) || remainingMs <= 0) {
+    remainingMs = phaseMs(phase)
+  }
+  return {
+    phase,
+    running,
+    remainingMs,
+    endsAt: running && endsAt !== null ? endsAt : null,
+    completedWork
+  }
 }
 
 let session: Session = fresh()
@@ -178,6 +200,14 @@ export function resetPomodoro(): PomodoroStatus {
 
 export function skipPomodoro(): PomodoroStatus {
   ensureLoaded()
+  if (!session.running) {
+    // Skipping an idle/paused phase just resets its clock — it never counts as
+    // a completed focus block or sends a phase-end notification.
+    session.remainingMs = phaseMs(session.phase)
+    session.endsAt = null
+    persist()
+    return pomodoroStatus()
+  }
   advance()
   return pomodoroStatus()
 }
@@ -192,4 +222,9 @@ export function initPomodoro(): void {
     tick()
     persist()
   }
+}
+
+/** Stop the 1s clock before the database closes on app quit. */
+export function stopPomodoro(): void {
+  stopTimer()
 }

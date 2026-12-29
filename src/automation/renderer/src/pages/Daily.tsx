@@ -62,12 +62,17 @@ export default function Daily() {
   }
 
   const toggle = async (step: RoutineStep) => {
+    if (busy) return
     const done = !snap?.state.steps[step.id]?.done
     setBusy(step.id)
-    const res = await window.api.routine.setStep(step.id, done)
-    setBusy(null)
-    if (res.ok && res.data) setSnap(res.data)
-    else setError(res.error ?? 'Unknown error')
+    setError(null)
+    try {
+      const res = await window.api.routine.setStep(step.id, done)
+      if (res.ok && res.data) setSnap(res.data)
+      else setError(res.error ?? 'Unknown error')
+    } finally {
+      setBusy(null)
+    }
   }
 
   const createDraft = async () => {
@@ -99,8 +104,13 @@ export default function Daily() {
       setError(t('daily.needDraft'))
       return
     }
-    await navigator.clipboard.writeText(res.data.body)
-    flash(t('daily.copied'))
+    try {
+      await navigator.clipboard.writeText(res.data.body)
+      setError(null)
+      flash(t('daily.copied'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not copy the draft to the clipboard')
+    }
   }
 
   /**
@@ -202,7 +212,15 @@ export default function Daily() {
         </p>
       )}
 
-      <div className="progress-track" style={{ marginTop: 4 }}>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={t('daily.doneUnit')}
+        style={{ marginTop: 4 }}
+      >
         <div className="progress-fill" style={{ width: `${percent}%` }} />
       </div>
       {complete && <p className="muted small-hint">🎉 {t('daily.allDone')}</p>}
@@ -243,7 +261,7 @@ export default function Daily() {
             <div key={step.id} className={`routine-step ${done ? 'routine-step-done' : ''}`}>
               <button
                 className={`routine-check ${done ? 'on' : ''}`}
-                disabled={busy === step.id}
+                disabled={busy !== null}
                 title={done ? t('daily.undo') : t('daily.markDone')}
                 onClick={() => void toggle(step)}
               >

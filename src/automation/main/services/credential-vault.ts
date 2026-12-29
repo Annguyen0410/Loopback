@@ -1,5 +1,5 @@
 import { randomUUID, createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import type {
   CredentialSummary,
   CreateCredentialInput,
@@ -218,8 +218,88 @@ interface VaultPayload {
   }[]
 }
 
-function deriveExportKey(passphrase: string, salt: Buffer): Buffer {
-  return scryptSync(passphrase, salt, SCRYPT_KEYLEN, { N: 16384, r: 8, p: 1 })
+const DEFAULT_SCRYPT_N = 16384
+
+function deriveExportKey(passphrase: string, salt: Buffer, n = DEFAULT_SCRYPT_N): Buffer {
+  return scryptSync(passphrase, salt, SCRYPT_KEYLEN, {
+    N: n,
+    r: 8,
+    p: 1,
+    maxmem: Math.max(32 * 1024 * 1024, 256 * n * 8)
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseVaultPayload(plaintext: string): VaultPayload {
+  let raw: unknown
+  try {
+    raw = JSON.parse(plaintext)
+  } catch {
+    throw new Error('Backup payload is not valid JSON')
+  }
+  if (!isRecord(raw) || !Array.isArray(raw.providers) || !Array.isArray(raw.credentials)) {
+    throw new Error('Backup file is malformed: missing providers or credentials list')
+  }
+  const providers = raw.providers.map((entry, index) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== 'string' ||
+      !entry.id.trim() ||
+      typeof entry.name !== 'string' ||
+      !entry.name.trim() ||
+      typeof entry.category !== 'string'
+    ) {
+      throw new Error(`Backup file is malformed: invalid provider at position ${index + 1}`)
+    }
+    if (entry.baseUrl !== undefined && typeof entry.baseUrl !== 'string') {
+      throw new Error(`Backup file is malformed: invalid provider URL at position ${index + 1}`)
+    }
+    return {
+      id: entry.id,
+      name: entry.name,
+      category: entry.category,
+      ...(typeof entry.baseUrl === 'string' ? { baseUrl: entry.baseUrl } : {})
+    }
+  })
+  const credentials = raw.credentials.map((entry, index) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.providerName !== 'string' ||
+      typeof entry.type !== 'string' ||
+      typeof entry.identifier !== 'string' ||
+      typeof entry.secret !== 'string'
+    ) {
+      throw new Error(`Backup file is malformed: invalid credential at position ${index + 1}`)
+    }
+    const metadata = entry.metadata === undefined ? {} : entry.metadata
+    if (!isRecord(metadata)) {
+      throw new Error(`Backup file is malformed: invalid credential metadata at position ${index + 1}`)
+    }
+    if (metadata.url !== undefined && typeof metadata.url !== 'string') {
+      throw new Error(`Backup file is malformed: invalid metadata URL at position ${index + 1}`)
+    }
+    if (metadata.notes !== undefined && typeof metadata.notes !== 'string') {
+      throw new Error(`Backup file is malformed: invalid metadata notes at position ${index + 1}`)
+    }
+    if (metadata.tags !== undefined && (!Array.isArray(metadata.tags) || metadata.tags.some((tag) => typeof tag !== 'string'))) {
+      throw new Error(`Backup file is malformed: invalid metadata tags at position ${index + 1}`)
+    }
+    return {
+      providerName: entry.providerName,
+      type: entry.type,
+      identifier: entry.identifier,
+      secret: entry.secret,
+      metadata: {
+        ...(typeof metadata.url === 'string' ? { url: metadata.url } : {}),
+        ...(typeof metadata.notes === 'string' ? { notes: metadata.notes } : {}),
+        ...(Array.isArray(metadata.tags) ? { tags: metadata.tags as string[] } : {})
+      }
+    }
+  })
+  return { providers, credentials }
 }
 
 /** Serialize the whole vault (with decrypted secrets) — caller must persist it encrypted. */
@@ -249,7 +329,7 @@ export function exportVaultToString(passphrase: string): string {
     format: 'opencode-hub-vault',
     version: EXPORT_VERSION,
     exportedAt: Date.now(),
-    kdf: { salt: salt.toString('base64'), N: 16384 },
+    kdf: { salt: salt.toString('base64'), N: DEFAULT_SCRYPT_N },
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
     ciphertext: ciphertext.toString('base64')
@@ -259,17 +339,48 @@ export function exportVaultToString(passphrase: string): string {
 
 export function exportVault(passphrase: string, targetPath: string): VaultExportResult {
   const json = exportVaultToString(passphrase)
-  writeFileSync(targetPath, json, { encoding: 'utf8' })
+  const temp = `${targetPath}.tmp-${process.pid}-${Date.now()}`
+  try {
+    writeFileSync(temp, json, { encoding: 'utf8' })
+    renameSync(temp, targetPath)
+  } catch (err) {
+    try { rmSync(temp, { force: true }) } catch { /* best effort */ }
+    throw err
+  }
   const stats = getStats()
   log.info(`vault exported to ${targetPath}`)
   return { path: targetPath, providers: stats.providers, credentials: stats.credentials }
 }
 
 export function importVault(passphrase: string, sourcePath: string): VaultImportResult {
-  const envelope = JSON.parse(readFileSync(sourcePath, 'utf8')) as ExportEnvelope
-  if (envelope.format !== 'opencode-hub-vault') throw new Error('Not an OpenCode Hub vault export file')
+  if (!passphrase) throw new Error('Passphrase is required')
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(sourcePath, 'utf8'))
+  } catch (err) {
+    throw new Error(`Invalid vault backup file: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (!isRecord(raw)) throw new Error('Invalid vault backup file')
+  const envelope = raw as unknown as ExportEnvelope
+  if (envelope.format !== 'opencode-hub-vault' || envelope.version !== EXPORT_VERSION) {
+    throw new Error('Not a supported OpenCode Hub vault export file')
+  }
+  if (!isRecord(envelope.kdf) || typeof envelope.kdf.salt !== 'string' || !envelope.kdf.salt) {
+    throw new Error('Backup file is malformed: missing key derivation salt')
+  }
+  if (
+    typeof envelope.iv !== 'string' ||
+    typeof envelope.tag !== 'string' ||
+    typeof envelope.ciphertext !== 'string'
+  ) {
+    throw new Error('Backup file is malformed: missing encrypted payload fields')
+  }
+  const n = typeof envelope.kdf.N === 'number' ? envelope.kdf.N : DEFAULT_SCRYPT_N
+  if (!Number.isInteger(n) || n < 1024 || n > 1 << 18 || (n & (n - 1)) !== 0) {
+    throw new Error('Backup file uses unsupported key derivation parameters')
+  }
 
-  const key = deriveExportKey(passphrase, Buffer.from(envelope.kdf.salt, 'base64'))
+  const key = deriveExportKey(passphrase, Buffer.from(envelope.kdf.salt, 'base64'), n)
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(envelope.iv, 'base64'))
   decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'))
   let plaintext: string
@@ -281,57 +392,67 @@ export function importVault(passphrase: string, sourcePath: string): VaultImport
   } catch {
     throw new Error('Wrong passphrase or corrupted backup file')
   }
-  const payload = JSON.parse(plaintext) as VaultPayload
+  const payload = parseVaultPayload(plaintext)
 
   const db = getDb()
   const now = Date.now()
-  const existingRows = db.prepare('SELECT id, name FROM providers').all() as { id: string; name: string }[]
-  const nameToId = new Map<string, string>()
-  const existingIds = new Set<string>()
-  for (const p of existingRows) {
-    nameToId.set(p.name.toLowerCase(), p.id)
-    existingIds.add(p.id)
-  }
-  for (const p of payload.providers) {
-    if (nameToId.has(p.name.toLowerCase())) continue
-    // Avoid PRIMARY KEY collisions when the same id exists under a different name.
-    const idToUse = existingIds.has(p.id) ? randomUUID() : p.id
-    existingIds.add(idToUse)
-    nameToId.set(p.name.toLowerCase(), idToUse)
-    db.prepare(
-      'INSERT INTO providers (id, name, category, base_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(idToUse, p.name, p.category, p.baseUrl ?? null, now, now)
-  }
-
-  const identifierExists = db.prepare(
-    'SELECT 1 FROM credentials WHERE provider_id = ? AND identifier = ? AND type = ?'
-  )
+  let providersCreated = 0
   let created = 0
   let skipped = 0
-  for (const c of payload.credentials) {
-    const providerId = nameToId.get(c.providerName.toLowerCase())
-    if (!providerId) {
-      skipped++
-      continue
+
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const existingRows = db.prepare('SELECT id, name FROM providers').all() as { id: string; name: string }[]
+    const nameToId = new Map<string, string>()
+    const existingIds = new Set<string>()
+    for (const p of existingRows) {
+      nameToId.set(p.name.toLowerCase(), p.id)
+      existingIds.add(p.id)
     }
-    if (identifierExists.get(providerId, c.identifier, c.type)) {
-      skipped++
-      continue
+    for (const p of payload.providers) {
+      if (nameToId.has(p.name.toLowerCase())) continue
+      // Avoid PRIMARY KEY collisions when the same id exists under a different name.
+      const idToUse = existingIds.has(p.id) ? randomUUID() : p.id
+      existingIds.add(idToUse)
+      nameToId.set(p.name.toLowerCase(), idToUse)
+      db.prepare(
+        'INSERT INTO providers (id, name, category, base_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(idToUse, p.name, p.category, p.baseUrl ?? null, now, now)
+      providersCreated++
     }
-    db.prepare(
-      'INSERT INTO credentials (id, provider_id, type, identifier, secret_encrypted, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(
-      randomUUID(),
-      providerId,
-      c.type,
-      c.identifier,
-      encryptSecret(c.secret),
-      JSON.stringify(c.metadata),
-      now,
-      now
+
+    const identifierExists = db.prepare(
+      'SELECT 1 FROM credentials WHERE provider_id = ? AND identifier = ? AND type = ?'
     )
-    created++
+    for (const c of payload.credentials) {
+      const providerId = nameToId.get(c.providerName.toLowerCase())
+      if (!providerId) {
+        skipped++
+        continue
+      }
+      if (identifierExists.get(providerId, c.identifier, c.type)) {
+        skipped++
+        continue
+      }
+      db.prepare(
+        'INSERT INTO credentials (id, provider_id, type, identifier, secret_encrypted, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        randomUUID(),
+        providerId,
+        c.type,
+        c.identifier,
+        encryptSecret(c.secret),
+        JSON.stringify(c.metadata),
+        now,
+        now
+      )
+      created++
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    try { db.exec('ROLLBACK') } catch { /* ignore */ }
+    throw err
   }
   log.info(`vault imported from ${sourcePath}: ${created} created, ${skipped} skipped`)
-  return { providersCreated: payload.providers.length, credentialsCreated: created, credentialsSkipped: skipped }
+  return { providersCreated, credentialsCreated: created, credentialsSkipped: skipped }
 }

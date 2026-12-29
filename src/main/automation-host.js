@@ -64,6 +64,7 @@ function hostObject() {
         const toast = new Notification({
           title: input.title || '',
           body: input.body || '',
+          silent: input.silent === true,
           ...(input.priority === 'high' ? { urgency: 'critical' } : {})
         });
         toast.on('click', () => automationWindow.show({ route: input.route }));

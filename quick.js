@@ -60,7 +60,15 @@ async function save() {
       activeChatId = res.chatId;
       setTimeout(() => api.hide(), 220);
     } else {
-      setStatus("Could not save", "err");
+      const reasons = {
+        "too-long": "Note is too long",
+        "too-large": "Note is too large",
+        "not-ready": "Chat is still loading",
+        "no-chat": "No chat selected",
+        "save-failed": "Could not write to disk"
+      };
+      const reason = res && res.error ? (reasons[res.error] || res.error) : "";
+      setStatus("Could not save" + (reason ? ": " + reason : ""), "err");
     }
   } finally {
     saving = false;

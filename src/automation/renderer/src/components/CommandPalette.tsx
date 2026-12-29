@@ -36,20 +36,20 @@ const GROUP_LABEL: Record<Group, string> = {
 }
 
 const PAGES: { path: string; labelKey: string; icon: string; keywords: string }[] = [
-  { path: '/daily', labelKey: 'nav.daily', icon: '☀', keywords: 'today routine checklist lich hom nay' },
-  { path: '/', labelKey: 'nav.home', icon: '◧', keywords: 'dashboard home trang chu' },
-  { path: '/vault', labelKey: 'nav.vault', icon: '⚿', keywords: 'credentials secrets kho bi mat' },
-  { path: '/providers', labelKey: 'nav.providers', icon: '◈', keywords: 'opencode provider nha cung cap' },
-  { path: '/autoclick', labelKey: 'nav.autoclick', icon: '◉', keywords: 'clicker key presser chuot phim' },
+  { path: '/daily', labelKey: 'nav.daily', icon: '☀', keywords: 'today routine checklist' },
+  { path: '/', labelKey: 'nav.home', icon: '◧', keywords: 'dashboard home tasks' },
+  { path: '/vault', labelKey: 'nav.vault', icon: '⚿', keywords: 'credentials secrets vault' },
+  { path: '/providers', labelKey: 'nav.providers', icon: '◈', keywords: 'opencode provider api config' },
+  { path: '/autoclick', labelKey: 'nav.autoclick', icon: '◉', keywords: 'clicker key presser mouse keyboard tab' },
   {
     path: '/promptforge',
     labelKey: 'nav.promptforge',
     icon: '✦',
-    keywords: 'prompt forge enhance rewrite openrouter chat cai thien cau lenh'
+    keywords: 'prompt forge enhance rewrite openrouter chat'
   },
-  { path: '/social', labelKey: 'nav.social', icon: '✎', keywords: 'medium linkedin publish dang bai' },
-  { path: '/notifications', labelKey: 'nav.notifications', icon: '🔔', keywords: 'alerts thong bao' },
-  { path: '/settings', labelKey: 'nav.settings', icon: '☰', keywords: 'config appearance cai dat' }
+  { path: '/social', labelKey: 'nav.social', icon: '✎', keywords: 'medium linkedin publish post' },
+  { path: '/notifications', labelKey: 'nav.notifications', icon: '🔔', keywords: 'alerts notifications' },
+  { path: '/settings', labelKey: 'nav.settings', icon: '☰', keywords: 'config appearance preferences' }
 ]
 
 async function must<T>(promise: Promise<IpcResult<T>>): Promise<T> {
@@ -92,9 +92,15 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
   const [providers, setProviders] = useState<ProviderWithCredentials[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const previousFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!open) return
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
     setQuery('')
     setActive(0)
     inputRef.current?.focus()
@@ -112,8 +118,38 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       if (routineResult.ok && routineResult.data) setSnapshot(routineResult.data)
       if (credentialResult.ok && credentialResult.data) setProviders(credentialResult.data)
     })
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const node = dialogRef.current
+      if (!node) return
+      const items = Array.from(
+        node.querySelectorAll<HTMLElement>(
+          'input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+        )
+      )
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && (document.activeElement === first || !node.contains(document.activeElement))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
     return () => {
       cancelled = true
+      window.removeEventListener('keydown', onKeyDown)
+      const previous = previousFocusRef.current
+      if (previous && document.contains(previous)) previous.focus()
     }
   }, [open])
 
@@ -133,7 +169,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       label: t('palette.actionDraft'),
       hint: t('palette.actionDraftHint'),
       icon: '✎',
-      keywords: 'draft markdown scaffold bai giai',
+      keywords: 'draft markdown scaffold solution',
       run: async () => {
         const file = await must(window.api.routine.createDraft())
         await must(window.api.routine.openDraft(file.path))
@@ -151,7 +187,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       label: t('palette.actionLeetcode'),
       hint: t('palette.actionLeetcodeHint'),
       icon: '☀',
-      keywords: 'leetcode challenge daily bai tap',
+      keywords: 'leetcode challenge daily problem',
       run: async () => {
         const daily = await must(window.api.leetcode.getDaily())
         pushToast({ kind: 'ok', title: t('palette.leetcodeFetched'), body: daily.title })
@@ -166,13 +202,23 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       label: t('palette.actionCheckIns'),
       hint: t('palette.actionCheckInsHint'),
       icon: '⚡',
-      keywords: 'claim reward diem danh checkin',
+      keywords: 'claim reward check-in',
       run: async () => {
         if (accounts.length === 0) throw new Error(t('palette.noCheckIns'))
         navigate('/daily')
+        let succeeded = 0
         for (const account of accounts) {
           try {
-            await must(window.api.routine.checkIn(account.id))
+            const result = await must(window.api.routine.checkIn(account.id))
+            if (result.ok) {
+              succeeded++
+            } else {
+              pushToast({
+                kind: 'error',
+                title: t('palette.checkInFailed', { name: account.name }),
+                body: result.message
+              })
+            }
           } catch (error) {
             pushToast({
               kind: 'error',
@@ -181,7 +227,9 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
             })
           }
         }
-        pushToast({ kind: 'ok', title: t('palette.checkInsDone', { count: accounts.length }) })
+        if (succeeded > 0) {
+          pushToast({ kind: 'ok', title: t('palette.checkInsDone', { count: succeeded }) })
+        }
       }
     })
 
@@ -190,7 +238,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       group: 'actions',
       label: t('palette.actionMarkRead'),
       icon: '✓',
-      keywords: 'notifications read thong bao',
+      keywords: 'notifications read',
       run: async () => {
         await must(window.api.notifications.markRead('all'))
         pushToast({ kind: 'ok', title: t('palette.markedRead') })
@@ -204,10 +252,16 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       label: nextTheme === 'light' ? t('palette.actionThemeLight') : t('palette.actionThemeDark'),
       hint: t('settings.accent'),
       icon: nextTheme === 'light' ? '☀' : '◐',
-      keywords: 'theme dark light appearance giao dien',
+      keywords: 'theme dark light appearance',
       run: async () => {
+        const previous = appearance
         setAppearance({ theme: nextTheme, accent: appearance.accent })
-        await must(window.api.config.set({ appearance: { theme: nextTheme } }))
+        try {
+          await must(window.api.config.set({ appearance: { theme: nextTheme } }))
+        } catch (error) {
+          setAppearance({ theme: previous.theme, accent: previous.accent })
+          throw error
+        }
       }
     })
 
@@ -220,7 +274,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         label: t('palette.completeStep', { title }),
         hint: step.kind === 'custom' ? step.description : t(`daily.step.${step.kind}.desc`),
         icon: '✓',
-        keywords: 'routine step done lich buoc',
+        keywords: 'routine step done checklist',
         run: async () => {
           await must(window.api.routine.setStep(step.id, true))
           pushToast({ kind: 'ok', title: t('palette.stepDone') })
@@ -321,7 +375,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="palette" role="dialog" aria-modal="true" aria-label={t('palette.open')}>
+      <div ref={dialogRef} className="palette" role="dialog" aria-modal="true" aria-label={t('palette.open')}>
         <div className="palette-search">
           <span className="palette-search-icon">⌕</span>
           <input

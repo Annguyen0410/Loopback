@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import ErrorBoundary from './components/ErrorBoundary'
 import Dashboard from './pages/Dashboard'
 import Daily from './pages/Daily'
 import CredentialVault from './pages/CredentialVault'
@@ -32,19 +33,23 @@ const SHORTCUT_PATHS = [
 export default function App() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const [version, setVersion] = useState('')
   const [unread, setUnread] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
 
   const reloadUnread = useCallback(async () => {
-    const res = await window.api.notifications.list(200)
-    if (res.ok && res.data) setUnread(res.data.filter((n) => !n.read).length)
+    const res = await window.api.app.getInfo()
+    if (res.ok && res.data) {
+      setUnread(res.data.stats.unreadNotifications)
+      setVersion(res.data.version)
+      return
+    }
+    const fallback = await window.api.notifications.list(500)
+    if (fallback.ok && fallback.data) setUnread(fallback.data.filter((n) => !n.read).length)
   }, [])
 
   useEffect(() => {
-    void window.api.app.getInfo().then((res) => {
-      if (res.ok && res.data) setVersion(res.data.version)
-    })
     // The saved language lives in the app config (source of truth); i18n keeps a
     // localStorage mirror so the very first paint is already translated.
     void window.api.config.get().then((res) => {
@@ -62,15 +67,18 @@ export default function App() {
     }
   }, [reloadUnread])
 
-  // Global shortcuts: Ctrl/Cmd+K toggles the palette, Ctrl+1…8 jump to a page.
+  // Global shortcuts: Ctrl/Cmd+K toggles the palette, Ctrl+1…9 jump to a page.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const anyDialogOpen = Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
       if (event.key.toLowerCase() === 'k') {
+        if (anyDialogOpen && !paletteOpen) return
         event.preventDefault()
         setPaletteOpen((open) => !open)
         return
       }
+      if (paletteOpen || anyDialogOpen) return
       const index = Number(event.key) - 1
       if (Number.isInteger(index) && index >= 0 && index < SHORTCUT_PATHS.length) {
         event.preventDefault()
@@ -79,7 +87,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [navigate])
+  }, [navigate, paletteOpen])
 
   const navItems = [
     { to: '/daily', label: t('nav.daily'), icon: '☀' },
@@ -130,17 +138,19 @@ export default function App() {
         <div className="sidebar-footer">{version ? `v${version}` : ''}</div>
       </aside>
       <main className="content">
-        <Routes>
-          <Route path="/daily" element={<Daily />} />
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/vault" element={<CredentialVault />} />
-          <Route path="/providers" element={<Providers />} />
-          <Route path="/autoclick" element={<AutoClick />} />
-          <Route path="/promptforge" element={<PromptForge />} />
-          <Route path="/social" element={<Social />} />
-          <Route path="/notifications" element={<Notifications />} />
-          <Route path="/settings" element={<Settings />} />
-        </Routes>
+        <ErrorBoundary key={location.pathname}>
+          <Routes>
+            <Route path="/daily" element={<Daily />} />
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/vault" element={<CredentialVault />} />
+            <Route path="/providers" element={<Providers />} />
+            <Route path="/autoclick" element={<AutoClick />} />
+            <Route path="/promptforge" element={<PromptForge />} />
+            <Route path="/social" element={<Social />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/settings" element={<Settings />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
       <ToastHost />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />

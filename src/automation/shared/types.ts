@@ -164,7 +164,7 @@ export interface RoutineStep {
 export interface RoutineStepState {
   done: boolean
   at?: number
-  /** Short result text (e.g. "đã nhận 5 credit"). */
+  /** Short result text (e.g. "5 credits claimed"). */
   note?: string
 }
 
@@ -789,6 +789,8 @@ export interface PromptForgeStreamEvent {
   full?: string
   error?: string
   aborted?: boolean
+  /** Explicit terminal marker (the stream finished or was stopped). */
+  done?: boolean
   /** The main process switched to another (free) model before streaming. */
   model?: string
 }

@@ -17,7 +17,14 @@ export function save() {
   // captured while that window was hidden — so it is kept on the shared state and sent with the next save.
   return window.api.save(state).then(result => {
     if (result && result.ok && Number.isFinite(result.rev)) state.__rev = result.rev;
+    if (!result || result.ok === false) {
+      toast("Could not save notes" + (result && result.error ? ": " + result.error : ""), "Save failed");
+    }
     return result;
+  }).catch(err => {
+    console.error("save failed", err);
+    toast("Could not save notes", "Save failed");
+    return { ok: false, error: "ipc" };
   });
 }
 
@@ -362,7 +369,8 @@ export async function addMessage(text, files) {
   const sendBtn = $("btnSend");
   if (sendBtn) sendBtn.classList.add("empty");
   appendMessage(msg);
-  await save();
+  const saved = await save();
+  if (saved && saved.ok === false) return;
   try { window.api.notify({ title: chat.name, body: clean || "File sent" }); } catch {}
 }
 

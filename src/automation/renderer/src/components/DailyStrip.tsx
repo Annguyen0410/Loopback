@@ -50,7 +50,15 @@ export default function DailyStrip() {
           {t('daily.openToday')} →
         </Link>
       </div>
-      <div className="progress-track" style={{ marginBottom: 0 }}>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={t('daily.progress')}
+        style={{ marginBottom: 0 }}
+      >
         <div className="progress-fill" style={{ width: `${percent}%` }} />
       </div>
     </div>

@@ -15,6 +15,10 @@ export default function Social() {
   const credentials = useApiKeys()
   const [history, setHistory] = useState<PostRecord[]>([])
   const [personUrn, setPersonUrn] = useState('')
+  const [socialConfig, setSocialConfig] = useState<{
+    mediumCredentialId?: string
+    linkedinCredentialId?: string
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -23,14 +27,57 @@ export default function Social() {
   const reloadHistory = useCallback(async () => {
     const res = await window.api.social.history()
     if (res.ok && res.data) setHistory(res.data)
+    else setError(res.error ?? 'Unknown error')
   }, [])
 
   useEffect(() => {
     void reloadHistory()
     void window.api.config.get().then((res) => {
-      if (res.ok && res.data) setPersonUrn(res.data.social.linkedinPersonUrn ?? '')
+      if (res.ok && res.data) {
+        setSocialConfig({
+          mediumCredentialId: res.data.social.mediumCredentialId,
+          linkedinCredentialId: res.data.social.linkedinCredentialId
+        })
+        setPersonUrn(res.data.social.linkedinPersonUrn ?? '')
+      }
     })
   }, [reloadHistory])
+
+  useEffect(() => {
+    if (!socialConfig) return
+    setCredentialId(
+      platform === 'medium'
+        ? (socialConfig.mediumCredentialId ?? '')
+        : (socialConfig.linkedinCredentialId ?? '')
+    )
+  }, [platform, socialConfig])
+
+  const saveCredential = async (value: string) => {
+    const previous = credentialId
+    setCredentialId(value)
+    setError(null)
+    const res = await window.api.config.set(
+      platform === 'medium'
+        ? { social: { mediumCredentialId: value || undefined } }
+        : { social: { linkedinCredentialId: value || undefined } }
+    )
+    if (res.ok) {
+      setSocialConfig((prev) =>
+        platform === 'medium'
+          ? {
+              mediumCredentialId: value || undefined,
+              linkedinCredentialId: prev?.linkedinCredentialId
+            }
+          : {
+              mediumCredentialId: prev?.mediumCredentialId,
+              linkedinCredentialId: value || undefined
+            }
+      )
+    } else {
+      setCredentialId(previous)
+      setError(res.error ?? 'Unknown error')
+    }
+  }
 
   // Text handed over from the Daily page ("send today's draft to Medium").
   useEffect(() => {
@@ -45,8 +92,10 @@ export default function Social() {
 
   const savePersonUrn = async (value: string) => {
     // Called onBlur — patching config on every keystroke would be wasteful.
+    setError(null)
     const res = await window.api.config.set({ social: { linkedinPersonUrn: value || undefined } })
     if (res.ok) {
+      setError(null)
       setResult(t('settings.saved'))
       window.setTimeout(() => setResult(null), 1500)
     } else {
@@ -70,13 +119,16 @@ export default function Social() {
       credentialId: credentialId || undefined
     }
     setBusy(true)
-    const res = await window.api.social.publish(input)
-    setBusy(false)
-    if (res.ok && res.data) {
-      setResult(res.data.url ? `${res.data.status}: ${res.data.url}` : `${res.data.status} — ${res.data.id}`)
-      void reloadHistory()
-    } else {
-      setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.social.publish(input)
+      if (res.ok && res.data) {
+        setResult(res.data.url ? `${res.data.status}: ${res.data.url}` : `${res.data.status} — ${res.data.id}`)
+        void reloadHistory()
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -120,7 +172,7 @@ export default function Social() {
           </label>
           <label>
             <span>{t('social.credential')}</span>
-            <select value={credentialId} onChange={(e) => setCredentialId(e.target.value)}>
+            <select value={credentialId} onChange={(e) => void saveCredential(e.target.value)}>
               <option value="">—</option>
               {credentials.map((c) => (
                 <option key={c.id} value={c.id}>

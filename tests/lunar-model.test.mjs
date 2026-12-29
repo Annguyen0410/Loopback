@@ -36,11 +36,11 @@ test("Rằm tháng Tám is 15/8 âm (Mid-Autumn)", () => {
   assert.deepEqual([b.day, b.month, b.year], [15, 8, 2025]);
 });
 
-test("can chi years follow the 60-year cycle", () => {
-  assert.equal(canChiYear(2023), "Quý Mão");
-  assert.equal(canChiYear(2024), "Giáp Thìn");
-  assert.equal(canChiYear(2025), "Ất Tỵ");
-  assert.equal(canChiYear(2026), "Bính Ngọ");
+test("lunar years follow the 60-year element/zodiac cycle", () => {
+  assert.equal(canChiYear(2023), "Water Rabbit");
+  assert.equal(canChiYear(2024), "Wood Dragon");
+  assert.equal(canChiYear(2025), "Wood Snake");
+  assert.equal(canChiYear(2026), "Fire Horse");
 });
 
 test("2023 had a leap month 2 (tháng nhuận 2)", () => {

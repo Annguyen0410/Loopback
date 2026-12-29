@@ -27,6 +27,25 @@ interface ClaimTarget {
   label: string
 }
 
+/** Wait up to `timeout` ms for a locator to become visible (Playwright's isVisible does not wait). */
+async function waitVisible(locator: Locator, timeout: number): Promise<boolean> {
+  try {
+    await locator.waitFor({ state: 'visible', timeout })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function waitHidden(locator: Locator, timeout: number): Promise<boolean> {
+  try {
+    await locator.waitFor({ state: 'hidden', timeout })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** First visible button/link whose text looks like a daily claim. */
 async function detectClaimButton(page: Page): Promise<ClaimTarget | null> {
   const matches = page
@@ -35,7 +54,7 @@ async function detectClaimButton(page: Page): Promise<ClaimTarget | null> {
   const count = await matches.count().catch(() => 0)
   for (let index = 0; index < Math.min(count, 8); index++) {
     const candidate = matches.nth(index)
-    if (!(await candidate.isVisible({ timeout: 1000 }).catch(() => false))) continue
+    if (!(await waitVisible(candidate, 1000))) continue
     if (await candidate.isDisabled().catch(() => false)) continue
     const label = ((await candidate.innerText().catch(() => '')) || '').trim().replace(/\s+/g, ' ').slice(0, 40)
     return { locator: candidate, label: label || 'claim' }
@@ -51,8 +70,12 @@ function hostnameOf(url: string): string {
   }
 }
 
+function safeAccountId(accountId: string): string {
+  return accountId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'account'
+}
+
 function profileDir(accountId: string): string {
-  const dir = join(browserProfilesDir(), accountId)
+  const dir = join(browserProfilesDir(), safeAccountId(accountId))
   mkdirSync(dir, { recursive: true })
   return dir
 }
@@ -122,11 +145,7 @@ async function launchPersistent(profile: string, headless: boolean): Promise<Bro
 async function findVisible(page: Page, selector: string | undefined, fallback: string): Promise<string | null> {
   const candidates = selector?.trim() ? [selector.trim(), fallback] : [fallback]
   for (const candidate of candidates) {
-    try {
-      if (await page.locator(candidate).first().isVisible({ timeout: 1500 })) return candidate
-    } catch {
-      // try the next candidate
-    }
+    if (await waitVisible(page.locator(candidate).first(), 3000)) return candidate
   }
   return null
 }
@@ -135,7 +154,7 @@ async function screenshot(page: Page, accountId: string): Promise<string | undef
   try {
     const dir = checkinFailuresDir()
     mkdirSync(dir, { recursive: true })
-    const file = join(dir, `${accountId}-${Date.now()}.png`)
+    const file = join(dir, `${safeAccountId(accountId)}-${Date.now()}.png`)
     await page.screenshot({ path: file, fullPage: false })
     return file
   } catch {
@@ -154,7 +173,7 @@ async function screenshot(page: Page, accountId: string): Promise<string | undef
  * `dryRun` does everything except typing the password and clicking, so the
  * selectors can be validated without touching the account.
  */
-export async function runBrowserCheckIn(
+async function runBrowserCheckInInternal(
   account: BrowserCheckInConfig,
   options: { dryRun?: boolean; allowLogin?: boolean; onLog?: LogFn } = {}
 ): Promise<BrowserCheckInResult> {
@@ -271,7 +290,7 @@ export async function runBrowserCheckIn(
     let target: ClaimTarget
     if (configuredClaim) {
       const locator = pg.locator(configuredClaim).first()
-      const visible = await locator.isVisible({ timeout: dryRun ? 5_000 : 15_000 }).catch(() => false)
+      const visible = await waitVisible(locator, dryRun ? 5_000 : 15_000)
       if (!visible) {
         return await fail(
           `Claim button not found (${configuredClaim}) — fix the selector or clear it to let the app detect the button itself`
@@ -325,7 +344,8 @@ export async function runBrowserCheckIn(
 
     // No verification text configured: a claim button that vanished or turned
     // disabled right after the click is proof enough, so this works with zero setup.
-    const stillVisible = await target.locator.isVisible({ timeout: 2500 }).catch(() => false)
+    const hidden = await waitHidden(target.locator, 2500)
+    const stillVisible = !hidden && (await target.locator.isVisible().catch(() => false))
     const nowDisabled = stillVisible ? await target.locator.isDisabled().catch(() => false) : false
     if (!stillVisible || nowDisabled) {
       emit(nowDisabled ? 'Claim button is now disabled' : 'Claim button is gone')
@@ -362,24 +382,57 @@ export async function runBrowserCheckIn(
   }
 }
 
+// Serialize runs per account so the same Chromium profile directory is never
+// opened by two check-ins at once (scheduler, phone and UI can overlap).
+const accountChains = new Map<string, Promise<void>>()
+
+export function runBrowserCheckIn(
+  account: BrowserCheckInConfig,
+  options: { dryRun?: boolean; allowLogin?: boolean; onLog?: LogFn } = {}
+): Promise<BrowserCheckInResult> {
+  const key = account.id
+  const previous = accountChains.get(key) ?? Promise.resolve()
+  const next = previous.catch(() => undefined).then(() => runBrowserCheckInInternal(account, options))
+  const tail = next.then(
+    () => undefined,
+    () => undefined
+  )
+  accountChains.set(key, tail)
+  void tail.then(() => {
+    if (accountChains.get(key) === tail) accountChains.delete(key)
+  })
+  return next
+}
+
+let activeCheckInBatch: Promise<BrowserCheckInResult[]> | null = null
+
 /** Run every enabled account in sequence (used by the scheduler task and the phone). */
-export async function runAllBrowserCheckIns(): Promise<BrowserCheckInResult[]> {
-  const accounts = getConfig().routine.browserCheckIns.filter((entry) => entry.enabled && entry.url.trim())
-  const results: BrowserCheckInResult[] = []
-  for (const account of accounts) {
-    try {
-      results.push(await runBrowserCheckIn(account))
-    } catch (err) {
-      results.push({
-        accountId: account.id,
-        name: account.name,
-        ok: false,
-        outcome: 'failed',
-        message: err instanceof Error ? err.message : String(err),
-        steps: [],
-        at: Date.now()
-      })
+export function runAllBrowserCheckIns(): Promise<BrowserCheckInResult[]> {
+  if (activeCheckInBatch) return activeCheckInBatch
+  const run = (async (): Promise<BrowserCheckInResult[]> => {
+    const accounts = getConfig().routine.browserCheckIns.filter((entry) => entry.enabled && entry.url.trim())
+    const results: BrowserCheckInResult[] = []
+    for (const account of accounts) {
+      try {
+        results.push(await runBrowserCheckIn(account))
+      } catch (err) {
+        results.push({
+          accountId: account.id,
+          name: account.name,
+          ok: false,
+          outcome: 'failed',
+          message: err instanceof Error ? err.message : String(err),
+          steps: [],
+          at: Date.now()
+        })
+      }
     }
-  }
-  return results
+    return results
+  })()
+  activeCheckInBatch = run
+  void run.then(
+    () => { if (activeCheckInBatch === run) activeCheckInBatch = null },
+    () => { if (activeCheckInBatch === run) activeCheckInBatch = null }
+  )
+  return run
 }

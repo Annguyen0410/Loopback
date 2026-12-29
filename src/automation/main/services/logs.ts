@@ -36,7 +36,9 @@ function readTailBytes(path: string, bytes: number): string {
     readSync(fd, buffer, 0, length, start)
     const text = buffer.toString('utf8')
     // Drop the first (likely partial) line when we skipped part of the file.
-    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text
+    if (start === 0) return text
+    const firstNewline = text.indexOf('\n')
+    return firstNewline >= 0 ? text.slice(firstNewline + 1) : ''
   } finally {
     closeSync(fd)
   }
@@ -52,11 +54,12 @@ export function readLogTail(file?: string, lines = 300): LogsTail {
   const path = join(dir, requested)
   const text = readTailBytes(path, 512 * 1024)
   const all = text.split(/\r?\n/).filter((line) => line.length > 0)
+  const count = typeof lines === 'number' && Number.isFinite(lines) ? Math.min(2000, Math.max(1, Math.trunc(lines))) : 300
   return {
     dir,
     files,
     file: requested,
-    lines: all.slice(Math.max(0, all.length - Math.min(2000, Math.max(1, lines))))
+    lines: all.slice(Math.max(0, all.length - count))
   }
 }
 

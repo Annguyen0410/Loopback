@@ -9,13 +9,22 @@ export default function TaskList() {
   const [tasks, setTasks] = useState<TaskInfo[]>([])
   const [watchers, setWatchers] = useState<UrlWatcherConfig[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   const reload = useCallback(async () => {
-    const res = await window.api.tasks.list()
-    if (res.ok && res.data) setTasks(res.data)
-    else setError(res.error ?? 'Unknown error')
-    const config = await window.api.config.get()
-    if (config.ok && config.data) setWatchers(config.data.watchers)
+    try {
+      const res = await window.api.tasks.list()
+      if (res.ok && res.data) {
+        setTasks(res.data)
+        setError(null)
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+      const config = await window.api.config.get()
+      if (config.ok && config.data) setWatchers(config.data.watchers)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unknown error')
+    }
   }, [])
 
   useEffect(() => {
@@ -29,34 +38,59 @@ export default function TaskList() {
   }, [reload])
 
   const toggle = async (task: TaskInfo) => {
-    const res = await window.api.tasks.setEnabled(task.id, !task.enabled)
-    if (res.ok) void reload()
-    else setError(res.error ?? 'Unknown error')
+    if (busyId) return
+    setBusyId(task.id)
+    setError(null)
+    try {
+      const res = await window.api.tasks.setEnabled(task.id, !task.enabled)
+      if (res.ok) await reload()
+      else setError(res.error ?? 'Unknown error')
+    } finally {
+      setBusyId(null)
+    }
   }
 
   const runNow = async (task: TaskInfo) => {
+    if (busyId) return
+    setBusyId(task.id)
     setError(null)
-    const res = await window.api.tasks.runNow(task.id)
-    if (res.ok) void reload()
-    else setError(`${t('tasks.runFailed')}: ${res.error ?? 'Unknown error'}`)
+    try {
+      const res = await window.api.tasks.runNow(task.id)
+      if (res.ok) await reload()
+      else setError(`${t('tasks.runFailed')}: ${res.error ?? 'Unknown error'}`)
+    } finally {
+      setBusyId(null)
+    }
   }
 
-  if (error) {
-    return <div className="alert alert-error">{error}</div>
-  }
+  const errorBanner = error && (
+    <div className="alert alert-error">
+      {error}{' '}
+      <button type="button" className="btn btn-sm" onClick={() => void reload()}>
+        {t('common.retry')}
+      </button>
+    </div>
+  )
 
   if (tasks.length === 0) {
-    return <p className="muted" style={{ margin: 0 }}>{t('tasks.noTasks')}</p>
+    return (
+      <div>
+        {errorBanner}
+        {!error && <p className="muted" style={{ margin: 0 }}>{t('tasks.noTasks')}</p>}
+      </div>
+    )
   }
 
   return (
     <div>
+      {errorBanner}
       {tasks.map((task) => {
         const { name, description } = describeTask(t, task, watchers)
+        const busy = busyId === task.id
         return (
           <div key={task.id} className="task-row">
             <label className="toggle" style={{ margin: 0 }}>
-              <input type="checkbox" checked={task.enabled} onChange={() => void toggle(task)} />
+              <input type="checkbox" checked={task.enabled} disabled={busy} onChange={() => void toggle(task)} />
               <span>
                 <strong>{name}</strong>
                 <span className="muted task-desc"> — {description}</span>
@@ -77,7 +111,7 @@ export default function TaskList() {
                 {t('tasks.lastRun')}: {new Date(task.lastRun).toLocaleTimeString()}
               </span>
             )}
-            <button className="btn btn-sm" disabled={task.running} onClick={() => void runNow(task)}>
+            <button className="btn btn-sm" disabled={task.running || busy} onClick={() => void runNow(task)}>
               ▶ {t('common.runNow')}
             </button>
           </div>

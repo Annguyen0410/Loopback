@@ -52,9 +52,17 @@ export default function OpencodeProviders() {
     }))
   }
 
+  const resetTestResult = () => setTestResult(null)
+
+  const setFormField = (patch: Partial<typeof form>) => {
+    resetTestResult()
+    setForm((f) => ({ ...f, ...patch }))
+  }
+
   const handleLoadPreset = async () => {
     setError(null)
     setResult(null)
+    resetTestResult()
     const res = await window.api.presets.open()
     if (!res.ok || !res.data) {
       if (res.error !== 'Canceled') setError(res.error ?? 'Unknown error')
@@ -88,10 +96,13 @@ export default function OpencodeProviders() {
     if (!presetAutomation) return
     setError(null)
     setBusy(true)
-    const res = await window.api.automation.run(presetAutomation)
-    setBusy(false)
-    if (res.ok) setResult(t('opencode.automationDone'))
-    else setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.automation.run(presetAutomation)
+      if (res.ok) setResult(t('opencode.automationDone'))
+      else setError(res.error ?? 'Unknown error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleTestProvider = async () => {
@@ -102,14 +113,17 @@ export default function OpencodeProviders() {
       return
     }
     setTesting(true)
-    const res = await window.api.opencode.testProvider({
-      baseURL: form.baseURL.trim(),
-      apiKey: apiKeyMode === 'manual' ? form.apiKeyManual || undefined : undefined,
-      apiKeyCredentialId: apiKeyMode === 'vault' ? form.apiKeyCredentialId || undefined : undefined
-    })
-    setTesting(false)
-    if (res.ok && res.data) setTestResult(res.data.modelIds)
-    else setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.opencode.testProvider({
+        baseURL: form.baseURL.trim(),
+        apiKey: apiKeyMode === 'manual' ? form.apiKeyManual || undefined : undefined,
+        apiKeyCredentialId: apiKeyMode === 'vault' ? form.apiKeyCredentialId || undefined : undefined
+      })
+      if (res.ok && res.data) setTestResult(res.data.modelIds)
+      else setError(res.error ?? 'Unknown error')
+    } finally {
+      setTesting(false)
+    }
   }
 
   const importTestedModels = () => {
@@ -135,13 +149,16 @@ export default function OpencodeProviders() {
       return
     }
     setBusy(true)
-    const res = await window.api.opencode.writeProvider(input)
-    setBusy(false)
-    if (res.ok && res.data) {
-      setResult(t('opencode.writeDone', { modelCount: res.data.modelCount, path: res.data.path }) + (res.data.backupPath ? ` — ${t('opencode.backupNote', { path: res.data.backupPath })}` : ''))
-      void reload()
-    } else {
-      setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.opencode.writeProvider(input)
+      if (res.ok && res.data) {
+        setResult(t('opencode.writeDone', { modelCount: res.data.modelCount, path: res.data.path }) + (res.data.backupPath ? ` — ${t('opencode.backupNote', { path: res.data.backupPath })}` : ''))
+        void reload()
+      } else {
+        setError(res.error ?? 'Unknown error')
+      }
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -181,23 +198,29 @@ export default function OpencodeProviders() {
           <div className="form-grid">
             <label>
               <span>{t('opencode.providerId')} *</span>
-              <input type="text" value={form.providerId} onChange={(e) => setForm({ ...form, providerId: e.target.value })} />
+              <input type="text" value={form.providerId} onChange={(e) => setFormField({ providerId: e.target.value })} />
             </label>
             <label>
               <span>{t('opencode.displayName')} *</span>
-              <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input type="text" value={form.name} onChange={(e) => setFormField({ name: e.target.value })} />
             </label>
             <label>
               <span>{t('opencode.baseURL')} *</span>
-              <input type="text" value={form.baseURL} onChange={(e) => setForm({ ...form, baseURL: e.target.value })} />
+              <input type="text" value={form.baseURL} onChange={(e) => setFormField({ baseURL: e.target.value })} />
             </label>
             <label>
               <span>{t('opencode.npmPackage')}</span>
-              <input type="text" value={form.npm} onChange={(e) => setForm({ ...form, npm: e.target.value })} />
+              <input type="text" value={form.npm} onChange={(e) => setFormField({ npm: e.target.value })} />
             </label>
             <label>
               <span>{t('opencode.apiKeyMode')}</span>
-              <select value={apiKeyMode} onChange={(e) => setApiKeyMode(e.target.value as typeof apiKeyMode)}>
+              <select
+                value={apiKeyMode}
+                onChange={(e) => {
+                  resetTestResult()
+                  setApiKeyMode(e.target.value as typeof apiKeyMode)
+                }}
+              >
                 <option value="none">{t('opencode.apiKeyNone')}</option>
                 <option value="manual">{t('opencode.apiKeyManual')}</option>
                 <option value="vault">{t('opencode.apiKeyVault')}</option>
@@ -206,13 +229,13 @@ export default function OpencodeProviders() {
             {apiKeyMode === 'manual' && (
               <label>
                 <span>{t('opencode.apiKeyValue')}</span>
-                <input type="password" value={form.apiKeyManual} onChange={(e) => setForm({ ...form, apiKeyManual: e.target.value })} />
+                <input type="password" value={form.apiKeyManual} onChange={(e) => setFormField({ apiKeyManual: e.target.value })} />
               </label>
             )}
             {apiKeyMode === 'vault' && (
               <label>
                 <span>{t('social.credential')}</span>
-                <select value={form.apiKeyCredentialId} onChange={(e) => setForm({ ...form, apiKeyCredentialId: e.target.value })}>
+                <select value={form.apiKeyCredentialId} onChange={(e) => setFormField({ apiKeyCredentialId: e.target.value })}>
                   <option value="">—</option>
                   {vaultCredentials.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -232,7 +255,12 @@ export default function OpencodeProviders() {
               <input type="text" placeholder={t('opencode.modelName')} value={model.name ?? ''} onChange={(e) => updateModel(index, { name: e.target.value })} />
               <input type="number" placeholder={t('opencode.context')} value={model.context ?? ''} onChange={(e) => updateModel(index, { context: e.target.value ? Number(e.target.value) : undefined })} />
               <input type="number" placeholder={t('opencode.output')} value={model.output ?? ''} onChange={(e) => updateModel(index, { output: e.target.value ? Number(e.target.value) : undefined })} />
-              <button className="btn btn-sm btn-danger" onClick={() => setForm((f) => ({ ...f, models: f.models.filter((_, i) => i !== index) }))}>
+              <button
+                className="btn btn-sm btn-danger"
+                aria-label={t('common.remove')}
+                title={t('common.remove')}
+                onClick={() => setForm((f) => ({ ...f, models: f.models.filter((_, i) => i !== index) }))}
+              >
                 ✕
               </button>
             </div>

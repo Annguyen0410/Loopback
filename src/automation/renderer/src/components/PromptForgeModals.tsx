@@ -1,7 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PromptForgeModel, PromptForgePlugin, PromptForgeRule, PromptForgeSettings } from '@shared/types'
+
+function focusableIn(node: HTMLElement | null): HTMLElement[] {
+  if (!node) return []
+  return Array.from(
+    node.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((element) => element.getAttribute('aria-hidden') !== 'true')
+}
 
 function Overlay({
   title,
@@ -16,6 +25,41 @@ function Overlay({
   footer?: ReactNode
   wide?: boolean
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const first = focusableIn(dialogRef.current)[0]
+    first?.focus()
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = focusableIn(dialogRef.current)
+      if (items.length === 0) return
+      const firstItem = items[0]
+      const lastItem = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === firstItem) {
+        event.preventDefault()
+        lastItem.focus()
+      } else if (!event.shiftKey && document.activeElement === lastItem) {
+        event.preventDefault()
+        firstItem.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (previous && document.contains(previous)) previous.focus()
+    }
+  }, [])
+
   return (
     <div
       className="pf-overlay"
@@ -23,7 +67,13 @@ function Overlay({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className={`pf-modal ${wide ? 'pf-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={dialogRef}
+        className={`pf-modal ${wide ? 'pf-modal-wide' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <div className="pf-modal-head">
           <h2>{title}</h2>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close">
@@ -239,11 +289,15 @@ export function PromptForgeRulesModal({
   const { t } = useTranslation()
   const [editing, setEditing] = useState<PromptForgeRule | null>(null)
   const [isNew, setIsNew] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!open) {
       setEditing(null)
       setIsNew(false)
+      setSaveError(null)
+      setSaving(false)
     }
   }, [open])
 
@@ -260,10 +314,22 @@ export function PromptForgeRulesModal({
   })
 
   const save = async (): Promise<void> => {
-    if (!editing || !editing.name.trim() || !editing.instruction.trim()) return
-    await onSave({ ...editing, name: editing.name.trim(), instruction: editing.instruction.trim() })
-    setEditing(null)
-    setIsNew(false)
+    if (!editing || saving) return
+    if (!editing.name.trim() || !editing.instruction.trim()) {
+      setSaveError(t('promptforge.ruleRequired'))
+      return
+    }
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await onSave({ ...editing, name: editing.name.trim(), instruction: editing.instruction.trim() })
+      setEditing(null)
+      setIsNew(false)
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -358,13 +424,14 @@ export function PromptForgeRulesModal({
                 <span>{t('promptforge.enabledByDefault')}</span>
               </label>
               <div className="form-actions">
-                <button type="button" className="btn btn-primary" onClick={() => void save()}>
-                  {isNew ? t('promptforge.create') : t('promptforge.saveChanges')}
+                <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
+                  {saving ? t('promptforge.saving') : isNew ? t('promptforge.create') : t('promptforge.saveChanges')}
                 </button>
                 <button type="button" className="btn" onClick={() => setEditing(null)}>
                   {t('promptforge.cancel')}
                 </button>
               </div>
+              {saveError && <p className="pf-note pf-note-error">{saveError}</p>}
             </>
           ) : (
             <p className="muted pf-empty-small">{t('promptforge.selectRule')}</p>
@@ -397,11 +464,15 @@ export function PromptForgePluginsModal({
   const { t } = useTranslation()
   const [editing, setEditing] = useState<PromptForgePlugin | null>(null)
   const [isNew, setIsNew] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!open) {
       setEditing(null)
       setIsNew(false)
+      setSaveError(null)
+      setSaving(false)
     }
   }, [open])
 
@@ -420,10 +491,22 @@ export function PromptForgePluginsModal({
   })
 
   const save = async (): Promise<void> => {
-    if (!editing || !editing.name.trim() || !editing.promptAppend.trim()) return
-    await onSave({ ...editing, name: editing.name.trim(), promptAppend: editing.promptAppend.trim() })
-    setEditing(null)
-    setIsNew(false)
+    if (!editing || saving) return
+    if (!editing.name.trim() || !editing.promptAppend.trim()) {
+      setSaveError(t('promptforge.pluginRequired'))
+      return
+    }
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await onSave({ ...editing, name: editing.name.trim(), promptAppend: editing.promptAppend.trim() })
+      setEditing(null)
+      setIsNew(false)
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -526,14 +609,15 @@ export function PromptForgePluginsModal({
                 <p className="muted pf-hint">{t('promptforge.builtInReadonly')}</p>
               ) : (
                 <div className="form-actions">
-                  <button type="button" className="btn btn-primary" onClick={() => void save()}>
-                    {isNew ? t('promptforge.create') : t('promptforge.saveChanges')}
+                  <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>
+                    {saving ? t('promptforge.saving') : isNew ? t('promptforge.create') : t('promptforge.saveChanges')}
                   </button>
                   <button type="button" className="btn" onClick={() => setEditing(null)}>
                     {t('promptforge.cancel')}
                   </button>
                 </div>
               )}
+              {saveError && <p className="pf-note pf-note-error">{saveError}</p>}
             </>
           ) : (
             <p className="muted pf-empty-small">{t('promptforge.selectPlugin')}</p>

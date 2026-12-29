@@ -5,7 +5,7 @@
  * have no free live source → OFFLINE empty (never hardcoded).
  */
 
-import { $, esc } from "./utils.js";
+import { $, esc, escAttr } from "./utils.js";
 import { fetchJSON } from "./net.js";
 import { fetchIndicator, INDICATORS } from "./worldbank.js";
 
@@ -18,6 +18,8 @@ const FNG_URL = "https://api.alternative.me/fng/";
 /* ---- Prediction markets — Polymarket gamma API (free, no key) ---- */
 const POLYMARKET_URL = "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=40&order=volume24hr&ascending=false";
 let polymarketRows = [];
+/* Live/offline dots in the FEEDS panel, kept by the loaders that own each source. */
+const feedState = { indices: false, crypto: false, fg: false, yield: false, poly: false, macro: false };
 
 /** Some gamma fields arrive as JSON strings; accept both shapes. */
 function maybeArray(v) {
@@ -67,6 +69,8 @@ export async function loadPredictionMarkets() {
   } catch { /* OFFLINE below */ }
   polymarketRows = rows;
   renderPredictionMarkets();
+  feedState.poly = rows.length > 0;
+  refreshFeedsList();
   return rows.length > 0;
 }
 
@@ -81,8 +85,8 @@ function renderPredictionMarkets() {
   for (const r of polymarketRows) {
     const pct = Math.round(r.p * 100);
     const cls = pct >= 65 ? "up" : pct <= 35 ? "down" : "";
-    html += '<div class="fin-row" title="P(first outcome' + (r.side ? ' “' + r.side + '”' : "") +
-      ') · 24h volume ' + fmtMoney(r.vol) + (r.end ? " · ends " + new Date(r.end).toISOString().slice(0, 10) : "") + '">' +
+    html += '<div class="fin-row" title="' + escAttr('P(first outcome' + (r.side ? ' “' + r.side + '”' : "") +
+      ') · 24h volume ' + fmtMoney(r.vol) + (r.end ? " · ends " + new Date(r.end).toISOString().slice(0, 10) : "")) + '">' +
       '<span class="fin-name">' + esc(r.q) + '</span>' +
       '<span class="fin-val ' + cls + '">' + pct + "%</span></div>";
   }
@@ -107,7 +111,7 @@ export async function loadCrypto() {
           const cls = c.price_change_percentage_24h > 0 ? "up" : "down";
           const sign = c.price_change_percentage_24h > 0 ? "+" : "";
           html += '<div class="fin-row"><span class="fin-name"><span class="crypto-icon">' + (ICONS[c.id] || "◆") + "</span>" +
-            (c.name || c.symbol).toUpperCase() +
+            esc((c.name || c.symbol).toUpperCase()) +
             '</span><span class="fin-val ' + cls + '">$' +
             c.current_price.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
             ' <span style="font-size:8px">' + sign +
@@ -117,10 +121,14 @@ export async function loadCrypto() {
       }
     } else {
       emptyTable("finCrypto", "OFFLINE");
+      feedState.crypto = false;
+      refreshFeedsList();
       return false;
     }
   } catch {
     emptyTable("finCrypto", "OFFLINE");
+    feedState.crypto = false;
+    refreshFeedsList();
     return false;
   }
   try {
@@ -139,6 +147,8 @@ export async function loadCrypto() {
       }
     }
   } catch { /* global stats optional */ }
+  feedState.crypto = true;
+  refreshFeedsList();
   return true;
 }
 
@@ -155,7 +165,9 @@ export async function loadFearGreed() {
           const color = pct >= 75 ? "#00cc44" : pct >= 55 ? "#88cc00" : pct >= 45 ? "#ffcc00" : pct >= 25 ? "#ff8800" : "#ff2222";
           el.innerHTML = '<div class="fg-wrap"><div class="fg-gauge-bar"><div class="fg-marker" style="left:' +
             pct + '%"></div><span class="fg-extreme left">Fear</span><span class="fg-extreme right">Greed</span></div><div><div class="fg-label" style="color:' +
-            color + '">' + emoji + '</div><div class="fg-val">' + fg.data[0].value + " / 100</div></div></div>";
+            color + '">' + emoji + '</div><div class="fg-val">' + esc(fg.data[0].value) + " / 100</div></div></div>";
+          feedState.fg = true;
+          refreshFeedsList();
           return true;
         }
       }
@@ -163,6 +175,8 @@ export async function loadFearGreed() {
   } catch { /* OFFLINE below */ }
   const el = $("fgGauge");
   if (el) el.innerHTML = '<div class="panel-empty">OFFLINE</div>';
+  feedState.fg = false;
+  refreshFeedsList();
   return false;
 }
 
@@ -182,6 +196,8 @@ async function loadMacroTables() {
   ]);
   if (!gdp.length && !cpi.length) {
     el.innerHTML = '<div class="panel-empty">World Bank unreachable</div>';
+    feedState.macro = false;
+    refreshFeedsList();
     return;
   }
   const dot = $("finGdpDot");
@@ -202,6 +218,8 @@ async function loadMacroTables() {
     block("GDP growth (annual %)", gdp, v => (v >= 3 ? "#2dd881" : v >= 0 ? "#ffb84d" : "#ff5c66")) +
     block("Inflation, consumer prices (%)", cpi, v => (v <= 4 ? "#2dd881" : v <= 8 ? "#ffb84d" : "#ff5c66")) +
     '<div class="fin-row" style="font-size:8px;color:var(--text-dim)">World Bank · latest reported year</div>';
+  feedState.macro = true;
+  refreshFeedsList();
 }
 
 const COMMODITY_MAP = [
@@ -328,9 +346,10 @@ function renderStockTable(data) {
   el.innerHTML = html;
 }
 
-function refreshFeedsList(got) {
+function refreshFeedsList() {
   const el = $("finFeeds");
   if (!el) return;
+  const got = feedState;
   const items = [
     ["Equity Indices", !!got.indices],
     ["Commodities / FX", !!got.indices],
@@ -369,14 +388,13 @@ export function applyLiveIndices(payload) {
 }
 
 async function loadLiveFinance() {
-  const got = { indices: false, crypto: false, fg: false, yield: false };
   try {
     const dot = $("finStockDot");
     if (dot) dot.style.display = "inline";
     let map = new Map();
     if (lastQuotes) {
       map = quoteMap(lastQuotes);
-      got.indices = true;
+      feedState.indices = true;
       renderStockTable(lastQuotes);
       renderTable("finCommodities", rowsFromMap(map, COMMODITY_MAP));
       renderTable("finCurrencies", rowsFromMap(map, FX_MAP));
@@ -392,19 +410,18 @@ async function loadLiveFinance() {
 
     const y2 = map.get("2YY=F") || null;
     renderYieldLive(map, y2);
-    got.yield = !!map.size;
+    feedState.yield = map.has("^TNX") || map.has("2YY=F");
 
     const [cryptoOk, fgOk] = await Promise.all([loadCrypto(), loadFearGreed()]);
-    got.crypto = cryptoOk;
-    got.fg = fgOk;
-    got.poly = polymarketRows.length > 0;
+    feedState.crypto = cryptoOk;
+    feedState.fg = fgOk;
   } catch (e) {
     /* Section loaders own their OFFLINE states. The old blanket catch wiped
        commodities/currencies/yield/FG whenever ONE source threw, so a single
        dead feed blanked the entire Finance tab. */
     console.warn("[Monitor] finance load", e);
   }
-  refreshFeedsList(got);
+  refreshFeedsList();
 }
 
 export function renderFinanceTab() {

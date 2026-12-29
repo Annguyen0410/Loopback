@@ -440,6 +440,10 @@ function initCrossWindowSync() {
       document.body.classList.toggle("pip-xs", (Number(settings.pipScale) || 1) < 1);
       // Another window changed the recording options — keep the mini panel honest.
       syncRecPrefsUi();
+      const hideRec = $("settingHideInRec");
+      if (hideRec) hideRec.checked = settings.hideInRecording !== false;
+      const capJpg = $("settingCaptureJpg");
+      if (capJpg) capJpg.checked = settings.captureFormat !== "png";
     });
   }
 }

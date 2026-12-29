@@ -39,6 +39,7 @@ import {
   listNotifications,
   markRead
 } from './services/notification-service'
+import cron from 'node-cron'
 import { getConfig, patchConfig } from './services/app-config'
 import { checkDailyOnce, fetchDaily } from './services/leetcode-tracker'
 import {
@@ -184,7 +185,15 @@ export function registerAutomationIpc(): void {
   // ── Config ──
   handle(IPC.configGet, () => getConfig())
   handle(IPC.configSet, (patch) => {
-    const merged = patchConfig(patch as Record<string, unknown>)
+    const p = (patch ?? {}) as Record<string, unknown>
+    const cur = getConfig()
+    const sched = p.scheduler && typeof p.scheduler === 'object' ? (p.scheduler as Record<string, unknown>) : {}
+    const checkInCron = typeof sched.checkInCron === 'string' ? sched.checkInCron : cur.scheduler.checkInCron
+    if (!cron.validate(checkInCron)) throw new Error(`Invalid check-in cron expression: ${checkInCron}`)
+    const routine = p.routine && typeof p.routine === 'object' ? (p.routine as Record<string, unknown>) : {}
+    const autoCron = typeof routine.autoCron === 'string' ? routine.autoCron : cur.routine.autoCron
+    if (!cron.validate(autoCron)) throw new Error(`Invalid daily routine cron expression: ${autoCron}`)
+    const merged = patchConfig(p)
     reloadScheduler()
     return merged
   })
@@ -306,7 +315,8 @@ export function registerAutomationIpc(): void {
     await runPromptForgeChat(request, {
       onDelta: (delta, full) => send({ streamId: request.streamId, delta, full }),
       onModel: (model) => send({ streamId: request.streamId, model }),
-      onDone: (full, aborted) => send({ streamId: request.streamId, full, ...(aborted ? { aborted } : {}) }),
+      onDone: (full, aborted) =>
+        send({ streamId: request.streamId, full, done: true, ...(aborted ? { aborted } : {}) }),
       onError: (error) => send({ streamId: request.streamId, error })
     })
   })

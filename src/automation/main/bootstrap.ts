@@ -4,7 +4,8 @@ import { closeDb, getDb } from './services/database'
 import { registerAutomationIpc } from './ipc'
 import { initScheduler, stopScheduler } from './services/scheduler'
 import { initClickerHotkey, stopClickerOnQuit, toggleClicker } from './services/auto-clicker'
-import { stopKeyPresser } from './services/key-presser'
+import { stopKeyPresser, stopKeyPresserOnQuit } from './services/key-presser'
+import { stopPomodoro } from './services/pomodoro'
 import { runDailyRoutine } from './services/routine'
 import { applyRemoteConfig, getRemoteInfo, setRemoteEnabled, stopRemoteServer } from './services/remote-control'
 import { disposeTabClicker, stopTabClicker } from './services/tab-clicker'
@@ -97,7 +98,9 @@ export async function shutdownAutomation(): Promise<void> {
     stopClickerOnQuit()
     unregisterHotkey('auto-clicker')
   })
+  stop('keyer', () => stopKeyPresserOnQuit())
   stop('tab-clicker', () => disposeTabClicker())
+  stop('pomodoro', () => stopPomodoro())
   stop('remote', () => stopRemoteServer())
   stop('scheduler', () => stopScheduler())
   stop('promptforge-streams', () => stopAllPromptForgeStreams())

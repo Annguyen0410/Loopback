@@ -123,6 +123,7 @@ export const PUSH = {
   automationLog: 'automation:push:automation-log',
   taskUpdate: 'automation:push:task-update',
   clickerStatus: 'automation:push:clicker-status',
+  keyerStatus: 'automation:push:keyer-status',
   notificationRead: 'automation:push:notification-read',
   routineLog: 'automation:push:routine-log',
   promptForgeEvent: 'automation:push:pf-event'

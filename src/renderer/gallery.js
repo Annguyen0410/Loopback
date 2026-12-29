@@ -77,9 +77,14 @@ function renderGrid() {
 
     const meta = document.createElement("div");
     meta.className = "media-meta";
-    meta.innerHTML =
-      '<div class="media-name" title="' + item.name.replace(/"/g, "&quot;") + '">' + item.name + "</div>" +
-      '<div class="media-sub">' + fmtSize(item.size) + " · " + fmtTime(item.mtime) + "</div>";
+    const nameEl = document.createElement("div");
+    nameEl.className = "media-name";
+    nameEl.title = item.name;
+    nameEl.textContent = item.name;
+    const subEl = document.createElement("div");
+    subEl.className = "media-sub";
+    subEl.textContent = fmtSize(item.size) + " · " + fmtTime(item.mtime);
+    meta.append(nameEl, subEl);
 
     const actions = document.createElement("div");
     actions.className = "media-actions";

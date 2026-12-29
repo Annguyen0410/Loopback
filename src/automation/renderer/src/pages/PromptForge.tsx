@@ -43,6 +43,9 @@ export default function PromptForge() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const streamIdRef = useRef<string | null>(null)
+  const refreshSeqRef = useRef(0)
+  const modelSaveTimerRef = useRef<number | null>(null)
+  const pendingModelRef = useRef<PromptForgeSession | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -68,18 +71,98 @@ export default function PromptForge() {
     if (!res.ok) setError(res.error ?? 'Could not save this chat')
   }, [])
 
+  const applySettingsOnly = useCallback((fresh: PromptForgeState) => {
+    setState((prev) => {
+      const next = prev ? { ...prev, settings: fresh.settings } : fresh
+      stateRef.current = next
+      return next
+    })
+  }, [])
+
+  const applyRulesLibrary = useCallback((fresh: PromptForgeState) => {
+    setState((prev) => {
+      if (!prev) {
+        stateRef.current = fresh
+        return fresh
+      }
+      const ruleIds = new Set(fresh.rules.map((rule) => rule.id))
+      const pluginIds = new Set(fresh.plugins.map((plugin) => plugin.id))
+      const next: PromptForgeState = {
+        ...prev,
+        rules: fresh.rules,
+        plugins: fresh.plugins,
+        sessions: prev.sessions.map((session) => ({
+          ...session,
+          activeRuleIds: session.activeRuleIds.filter((id) => ruleIds.has(id)),
+          activePluginIds: session.activePluginIds.filter((id) => pluginIds.has(id))
+        }))
+      }
+      stateRef.current = next
+      return next
+    })
+  }, [])
+
+  const flushModelSave = useCallback(() => {
+    if (modelSaveTimerRef.current !== null) {
+      window.clearTimeout(modelSaveTimerRef.current)
+      modelSaveTimerRef.current = null
+    }
+    const pending = pendingModelRef.current
+    pendingModelRef.current = null
+    if (pending) void persist(pending)
+  }, [persist])
+
+  const cancelPendingModelSave = useCallback(() => {
+    if (modelSaveTimerRef.current !== null) {
+      window.clearTimeout(modelSaveTimerRef.current)
+      modelSaveTimerRef.current = null
+    }
+    pendingModelRef.current = null
+  }, [])
+
   const refreshModels = useCallback(async (): Promise<PromptForgeState | null> => {
+    const seq = ++refreshSeqRef.current
     const res = await window.api.promptForge.refreshModels()
     if (!res.ok || !res.data) {
-      if (res.error) setNotice(res.error)
+      if (seq === refreshSeqRef.current && res.error) setNotice(res.error)
       return null
     }
-    setModels(res.data.models)
-    apply(res.data.state)
-    if (res.data.modelChanged && res.data.state.settings.defaultModel) {
-      setNotice(t('promptforge.autoModelPicked', { model: res.data.state.settings.defaultModel }))
+    if (seq !== refreshSeqRef.current) return stateRef.current
+    const refreshed = res.data
+    setModels(refreshed.models)
+    const prev = stateRef.current
+    if (!prev) {
+      apply(refreshed.state)
+    } else {
+      // Refresh is a background catalogue check: only merge what it owns
+      // (model settings + repaired session models) so chats, rules, plugins and
+      // settings edited while the request was in flight are never reverted.
+      const freeIds = new Set(refreshed.models.filter((model) => model.free).map((model) => model.id))
+      const repairedModels = new Map(refreshed.state.sessions.map((entry) => [entry.id, entry.model]))
+      const sessions = prev.sessions.map((entry) => {
+        const target = repairedModels.get(entry.id)
+        if (!target || target === entry.model) return entry
+        const currentModel = entry.model.trim()
+        if (!currentModel || (refreshed.state.settings.autoFreeModel && !freeIds.has(currentModel))) {
+          return { ...entry, model: target }
+        }
+        return entry
+      })
+      apply({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          defaultModel: refreshed.state.settings.defaultModel,
+          enchanterModel: refreshed.state.settings.enchanterModel,
+          modelCheckedAt: refreshed.state.settings.modelCheckedAt
+        },
+        sessions
+      })
     }
-    return res.data.state
+    if (refreshed.modelChanged && refreshed.state.settings.defaultModel) {
+      setNotice(t('promptforge.autoModelPicked', { model: refreshed.state.settings.defaultModel }))
+    }
+    return refreshed.state
   }, [apply, t])
 
   useEffect(() => {
@@ -97,8 +180,9 @@ export default function PromptForge() {
     return () => {
       cancelled = true
       if (streamIdRef.current) void window.api.promptForge.stop(streamIdRef.current)
+      cancelPendingModelSave()
     }
-  }, [apply, refreshModels])
+  }, [apply, refreshModels, cancelPendingModelSave])
 
   const session = useMemo(
     () => state?.sessions.find((entry) => entry.id === state.activeSessionId) ?? null,
@@ -121,9 +205,10 @@ export default function PromptForge() {
     return (state?.sessions ?? []).filter((entry) => entry.title.toLowerCase().includes(query))
   }, [search, state])
 
+  const lastMessageLength = session?.messages[session.messages.length - 1]?.content.length ?? 0
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
-  }, [session?.messages.length, streaming, enhancing])
+  }, [session?.messages.length, lastMessageLength, streaming, enhancing])
 
   const effectiveModel = (session?.model ?? '').trim() || state?.settings.defaultModel || ''
 
@@ -138,10 +223,10 @@ export default function PromptForge() {
   }
 
   const newChat = async (): Promise<void> => {
-    let model = effectiveModel
-    if (!model && state?.settings.autoFreeModel) {
+    let model = (stateRef.current?.settings ? effectiveModel : '') || ''
+    if (!model && stateRef.current?.settings.autoFreeModel) {
       const refreshed = await refreshModels()
-      model = refreshed?.settings.defaultModel ?? ''
+      model = refreshed?.settings.defaultModel ?? stateRef.current?.settings.defaultModel ?? ''
     }
     const res = await window.api.promptForge.newSession(model)
     if (!res.ok || !res.data) {
@@ -163,16 +248,41 @@ export default function PromptForge() {
   }
 
   const deleteSession = async (id: string): Promise<void> => {
+    const deletingActive = stateRef.current?.activeSessionId === id
+    const activeStream = streamIdRef.current
+    if (deletingActive && activeStream) {
+      void window.api.promptForge.stop(activeStream)
+      streamIdRef.current = null
+      setStreaming(false)
+    }
+    if (deletingActive) cancelPendingModelSave()
     const res = await window.api.promptForge.deleteSession(id)
-    if (res.ok && res.data) apply(res.data)
-    else setError(res.error ?? 'Could not delete this chat')
+    if (res.ok && res.data) {
+      const fresh = res.data
+      setState((prev) => {
+        if (!prev) {
+          stateRef.current = fresh
+          return fresh
+        }
+        const next: PromptForgeState = {
+          ...prev,
+          sessions: prev.sessions.filter((entry) => entry.id !== id),
+          activeSessionId:
+            prev.activeSessionId === id ? fresh.activeSessionId : prev.activeSessionId
+        }
+        stateRef.current = next
+        return next
+      })
+    } else setError(res.error ?? 'Could not delete this chat')
   }
 
   const changeModel = (model: string): void => {
     if (!session) return
     const updated = { ...session, model }
     patchSession(session.id, () => updated)
-    void persist(updated)
+    pendingModelRef.current = updated
+    if (modelSaveTimerRef.current !== null) window.clearTimeout(modelSaveTimerRef.current)
+    modelSaveTimerRef.current = window.setTimeout(() => flushModelSave(), 600)
   }
 
   const toggleRule = async (ruleId: string): Promise<void> => {
@@ -198,8 +308,9 @@ export default function PromptForge() {
   const saveRule = async (rule: PromptForgeRule): Promise<void> => {
     const res = await window.api.promptForge.saveRule(rule)
     if (!res.ok || !res.data) {
-      setError(res.error ?? 'Could not save this rule')
-      return
+      const message = res.error ?? 'Could not save this rule'
+      setError(message)
+      throw new Error(message)
     }
     setState((prev) => {
       if (!prev) return prev
@@ -211,15 +322,16 @@ export default function PromptForge() {
 
   const deleteRule = async (id: string): Promise<void> => {
     const res = await window.api.promptForge.deleteRule(id)
-    if (res.ok && res.data) apply(res.data)
+    if (res.ok && res.data) applyRulesLibrary(res.data)
     else setError(res.error ?? 'Could not delete this rule')
   }
 
   const savePlugin = async (plugin: PromptForgePlugin): Promise<void> => {
     const res = await window.api.promptForge.savePlugin(plugin)
     if (!res.ok || !res.data) {
-      setError(res.error ?? 'Could not save this plugin')
-      return
+      const message = res.error ?? 'Could not save this plugin'
+      setError(message)
+      throw new Error(message)
     }
     setState((prev) => {
       if (!prev) return prev
@@ -231,7 +343,7 @@ export default function PromptForge() {
 
   const deletePlugin = async (id: string): Promise<void> => {
     const res = await window.api.promptForge.deletePlugin(id)
-    if (res.ok && res.data) apply(res.data)
+    if (res.ok && res.data) applyRulesLibrary(res.data)
     else setError(res.error ?? 'Could not delete this plugin')
   }
 
@@ -249,7 +361,7 @@ export default function PromptForge() {
       }
       const keyRes = await window.api.promptForge.setApiKey(patch.apiKey || null)
       if (!keyRes.ok || !keyRes.data) throw new Error(keyRes.error ?? 'Could not save the API key')
-      apply(keyRes.data)
+      applySettingsOnly(keyRes.data)
     }
     const rest: {
       baseUrl?: string
@@ -265,7 +377,7 @@ export default function PromptForge() {
     if (Object.keys(rest).length > 0) {
       const res = await window.api.promptForge.setSettings(rest)
       if (!res.ok || !res.data) throw new Error(res.error ?? 'Could not save settings')
-      apply(res.data)
+      applySettingsOnly(res.data)
     }
     // With free mode on, fetch the catalogue and let the main process pick.
     if (rest.autoFreeModel !== false && stateRef.current?.settings.hasApiKey) await refreshModels()
@@ -315,6 +427,7 @@ export default function PromptForge() {
           }))
         },
         onModel: (next) => {
+          cancelPendingModelSave()
           const current = stateRef.current?.sessions.find((entry) => entry.id === target.id)
           if (!current || current.model === next) return
           const updated = { ...current, model: next }
@@ -384,6 +497,8 @@ export default function PromptForge() {
       setNotice(t('promptforge.modelRequired'))
       return
     }
+    const exists = (): boolean => Boolean(stateRef.current?.sessions.some((entry) => entry.id === session.id))
+    if (!exists()) return
 
     setDraft('')
     setError(null)
@@ -403,6 +518,7 @@ export default function PromptForge() {
     }
     patchSession(session.id, () => base)
     await persist(base)
+    if (!exists()) return
 
     const ruleInstructions = activeRules.map((rule) => rule.instruction)
     const pluginAppends = activePlugins.map((plugin) => plugin.promptAppend)
@@ -424,14 +540,18 @@ export default function PromptForge() {
       setEnhancing(false)
     }
 
+    // The chat may have been deleted (or edited) while the enhancer was running.
+    const current = stateRef.current?.sessions.find((entry) => entry.id === session.id)
+    if (!current) return
     const withEnhanced: PromptForgeSession = {
-      ...base,
-      messages: base.messages.map((message) =>
+      ...current,
+      messages: current.messages.map((message) =>
         message.id === userMessage.id && enhanced ? { ...message, enhancedContent: enhanced } : message
       )
     }
     patchSession(session.id, () => withEnhanced)
     await persist(withEnhanced)
+    if (!exists()) return
     await streamAnswer(withEnhanced, ruleInstructions, pluginAppends)
   }
 
@@ -442,6 +562,7 @@ export default function PromptForge() {
     const base: PromptForgeSession = { ...session, messages: session.messages.slice(0, index) }
     patchSession(session.id, () => base)
     await persist(base)
+    if (!stateRef.current?.sessions.some((entry) => entry.id === session.id)) return
     await streamAnswer(
       base,
       activeRules.map((rule) => rule.instruction),
@@ -550,6 +671,7 @@ export default function PromptForge() {
                   }
                   disabled={!session}
                   onChange={(event) => changeModel(event.target.value)}
+                  onBlur={() => flushModelSave()}
                 />
                 <datalist id="pf-model-list-page">
                   {models.map((model) => (

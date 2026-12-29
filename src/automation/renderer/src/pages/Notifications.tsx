@@ -14,8 +14,12 @@ export default function Notifications() {
 
   const reload = useCallback(async () => {
     const res = await window.api.notifications.list(LIMIT)
-    if (res.ok && res.data) setItems(res.data)
-    else setError(res.error ?? 'Unknown error')
+    if (res.ok && res.data) {
+      setItems(res.data)
+      setError(null)
+    } else {
+      setError(res.error ?? 'Unknown error')
+    }
   }, [])
 
   useEffect(() => {
@@ -87,11 +91,12 @@ export default function Notifications() {
         <input
           className="search-input"
           type="text"
+          aria-label={t('notifications.searchPlaceholder')}
           placeholder={t('notifications.searchPlaceholder')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select value={type} onChange={(e) => setType(e.target.value)}>
+        <select aria-label={t('notifications.anyType')} value={type} onChange={(e) => setType(e.target.value)}>
           <option value="all">{t('notifications.anyType')}</option>
           {types.map((option) => (
             <option key={option} value={option}>

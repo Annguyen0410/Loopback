@@ -13,6 +13,7 @@ const PROFILE_DIR = 'tab-clicker-profile'
 
 let connection: { endpoint: string; browser: Browser } | null = null
 let session: { page: Page; cdp: CDPSession; config: TabClickerConfig } | null = null
+let starting = false
 let timer: NodeJS.Timeout | null = null
 let status: TabClickerStatus = { running: false, clicks: 0 }
 let startedAt = 0
@@ -122,10 +123,12 @@ function pagesOf(browser: Browser): Page[] {
 
 function resolvePage(browser: Browser, tabIndex: number, tabUrl?: string): Page {
   const pages = pagesOf(browser)
+  if (tabUrl) {
+    const byUrl = pages.find((page) => !page.isClosed() && page.url() === tabUrl)
+    if (byUrl) return byUrl
+    throw new Error('The selected tab was closed or navigated to another address — refresh tabs and pick the point again.')
+  }
   const byIndex = pages[tabIndex]
-  if (byIndex && !byIndex.isClosed() && (!tabUrl || byIndex.url() === tabUrl)) return byIndex
-  const byUrl = tabUrl ? pages.find((page) => !page.isClosed() && page.url() === tabUrl) : undefined
-  if (byUrl) return byUrl
   if (byIndex && !byIndex.isClosed()) return byIndex
   throw new Error('The selected tab is gone — connect again and pick it.')
 }
@@ -265,47 +268,73 @@ export async function openTabClickerPage(endpoint: string, url: string): Promise
 }
 
 export async function startTabClicker(config: TabClickerConfig): Promise<TabClickerStatus> {
-  if (session) throw new Error('Tab clicker is already running')
-  if (!Number.isFinite(config.x) || !Number.isFinite(config.y)) {
+  if (session || starting) throw new Error('Tab clicker is already running')
+  if (!config || typeof config !== 'object') throw new Error('Invalid tab clicker configuration')
+  if (!Number.isFinite(config.x) || !Number.isFinite(config.y) || config.x < 0 || config.y < 0) {
     throw new Error('Pick a click point in the target tab first')
+  }
+  if (!['left', 'right', 'middle'].includes(config.button)) {
+    throw new Error(`Unsupported mouse button: ${String(config.button)}`)
   }
   if (!Number.isFinite(config.intervalMs) || config.intervalMs < 20) {
     throw new Error('Interval must be at least 20 ms')
   }
-  if (config.clicksPerTick < 1 || config.clicksPerTick > 20) {
-    throw new Error('Clicks per tick must be between 1 and 20')
+  if (!Number.isInteger(config.clicksPerTick) || config.clicksPerTick < 1 || config.clicksPerTick > 20) {
+    throw new Error('Clicks per tick must be a whole number between 1 and 20')
+  }
+  if (!Number.isFinite(config.repeatCount) || config.repeatCount < 0) {
+    throw new Error('Repeat count must be 0 (unlimited) or a positive number')
+  }
+  if (!Number.isFinite(config.stopAfterMs) || config.stopAfterMs < 0) {
+    throw new Error('Stop after must be 0 (off) or a positive duration')
   }
 
-  const browser = await connect(config.endpoint)
-  const page = resolvePage(browser, config.tabIndex, config.tabUrl)
-  const viewport = (await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })')) as {
-    width: number
-    height: number
-  }
-  if (config.x >= viewport.width || config.y >= viewport.height) {
-    throw new Error(
-      `Click point (${Math.round(config.x)}, ${Math.round(config.y)}) is outside the tab (${Math.round(viewport.width)}x${Math.round(viewport.height)}) — pick it again.`
-    )
-  }
-  const cdp = await page.context().newCDPSession(page)
-  // A hidden tab normally throttles input/timers. Pretend it is focused and
-  // active so the background tab answers clicks while another tab is in front.
-  // Clicks go through THIS page's DevTools session, so they cannot land in any
-  // other tab, window or application.
-  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
-  await cdp.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined)
+  starting = true
+  let cdp: CDPSession | null = null
+  try {
+    const browser = await connect(config.endpoint)
+    const page = resolvePage(browser, config.tabIndex, config.tabUrl)
+    const viewport = (await page.evaluate('({ width: window.innerWidth, height: window.innerHeight })')) as {
+      width: number
+      height: number
+    }
+    if (config.x >= viewport.width || config.y >= viewport.height) {
+      throw new Error(
+        `Click point (${Math.round(config.x)}, ${Math.round(config.y)}) is outside the tab (${Math.round(viewport.width)}x${Math.round(viewport.height)}) — pick it again.`
+      )
+    }
+    cdp = await page.context().newCDPSession(page)
+    // A hidden tab normally throttles input/timers. Pretend it is focused and
+    // active so the background tab answers clicks while another tab is in front.
+    // Clicks go through THIS page's DevTools session, so they cannot land in any
+    // other tab, window or application.
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
+    await cdp.send('Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined)
+    const tabTitle = await page.title().catch(() => config.tabUrl ?? '')
 
-  session = { page, cdp, config: { ...config } }
-  startedAt = Date.now()
-  status = { running: true, clicks: 0, tabTitle: await page.title().catch(() => config.tabUrl) }
-  log.info(`started on "${status.tabTitle}" at ${config.x},${config.y} every ${config.intervalMs}ms`)
-  void tick()
-  return status
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const localSession = { page, cdp, config: { ...config } }
+    session = localSession
+    startedAt = Date.now()
+    status = { running: true, clicks: 0, ...(tabTitle ? { tabTitle } : {}) }
+    log.info(`started on "${tabTitle}" at ${config.x},${config.y} every ${config.intervalMs}ms`)
+    void tick()
+    return status
+  } catch (err) {
+    if (cdp) await cdp.detach().catch(() => undefined)
+    throw err
+  } finally {
+    starting = false
+  }
 }
 
 async function tick(): Promise<void> {
-  if (!session) return
-  const { page, cdp, config } = session
+  const active = session
+  if (!active) return
+  const { page, cdp, config } = active
 
   if (config.stopAfterMs > 0 && Date.now() - startedAt >= config.stopAfterMs) {
     log.info('stopped: duration reached')
@@ -315,13 +344,16 @@ async function tick(): Promise<void> {
 
   try {
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
+    if (session !== active) return
     for (let i = 0; i < config.clicksPerTick; i++) {
+      if (session !== active) return
       if (page.isClosed()) throw new Error('The target tab was closed')
       await page.mouse.click(config.x, config.y, {
         button: config.button,
         clickCount: config.doubleClick ? 2 : 1
       })
     }
+    if (session !== active) return
     const clicks = status.clicks + config.clicksPerTick
     status = { ...status, running: true, clicks }
     if (config.repeatCount > 0 && clicks >= config.repeatCount) {
@@ -330,6 +362,7 @@ async function tick(): Promise<void> {
       return
     }
   } catch (err) {
+    if (session !== active) return
     const message = err instanceof Error ? err.message : String(err)
     log.error(`click failed: ${message}`)
     status = {
@@ -342,7 +375,10 @@ async function tick(): Promise<void> {
     return
   }
 
-  if (session) timer = setTimeout(() => void tick(), Math.max(20, config.intervalMs))
+  if (session === active) {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => void tick(), Math.max(20, config.intervalMs))
+  }
 }
 
 /**
@@ -464,7 +500,16 @@ export async function launchTabClickerBrowser(
     { detached: true, stdio: 'ignore', windowsHide: true }
   )
   child.unref()
-  launchedPid = child.pid ?? null
+  const pid = child.pid ?? null
+  launchedPid = pid
+  if (pid !== null) {
+    child.once('exit', () => {
+      if (launchedPid === pid) launchedPid = null
+    })
+  }
+  child.once('error', (err) => {
+    log.warn(`could not start ${executable.name}: ${err instanceof Error ? err.message : String(err)}`)
+  })
 
   log.info(`launching ${executable.name} on debug port ${chosen}${launchedPid ? ` (PID ${launchedPid})` : ''}`)
 
@@ -473,6 +518,7 @@ export async function launchTabClickerBrowser(
     if (await endpointUp(endpoint)) return { endpoint, browser: executable.name }
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
+  killLaunchedBrowser()
   throw new Error(
     `Could not open the debug port. Close any ${executable.name} window using the automation profile, then try again.`
   )

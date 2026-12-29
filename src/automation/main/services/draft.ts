@@ -1,7 +1,7 @@
 import { dialog, shell } from 'electron'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { documentsDir } from '../adapters/host'
 import type { DraftContent, DraftFile, LeetCodeDaily } from '@shared/types'
 import { getConfig, patchConfig } from './app-config'
@@ -54,8 +54,7 @@ export function findDraft(date: string): string | undefined {
  * Skeleton for the day's write-up. The human still writes the thinking — the
  * app only removes the boilerplate (front matter, headings, complexity list).
  */
-function buildTemplate(date: string, daily: LeetCodeDaily | undefined, language: 'en' | 'vi'): string {
-  const vi = language === 'vi'
+function buildTemplate(date: string, daily: LeetCodeDaily | undefined): string {
   const tags = daily?.tags ?? []
   const front = [
     '---',
@@ -67,41 +66,6 @@ function buildTemplate(date: string, daily: LeetCodeDaily | undefined, language:
     '---',
     ''
   ].join('\n')
-
-  if (vi) {
-    return `${front}
-# ${daily?.title ?? 'Bài giải hôm nay'}
-
-> ${daily ? `${daily.difficulty} · ${tags.slice(0, 4).join(', ')}` : 'Ghi chú nhanh trước khi viết'}
-
-## Đề bài
-<!-- Tóm tắt đề bằng 1–3 câu, theo cách bạn hiểu -->
-
-## Ý tưởng
-<!-- Nghĩ gì trước, brute force ở đâu, tối ưu bằng gì -->
-
-## Thuật toán
-1.
-2.
-3.
-
-## Code
-\`\`\`python
-
-\`\`\`
-
-## Độ phức tạp
-- Thời gian:
-- Bộ nhớ:
-
-## Chỗ dễ sai / bài học
--
-
-## Ảnh cần chèn
-<!-- Chụp màn hình, sơ đồ, output — ghi đường dẫn ảnh ở đây trước khi đăng -->
--
-`
-  }
 
   return `${front}
 # ${daily?.title ?? "Today's solution"}
@@ -147,8 +111,7 @@ export function createDraft(options: { date: string; daily?: LeetCodeDaily; forc
 
   const name = draftFileName(options.date, options.daily?.title ?? 'daily')
   const path = join(dir, name)
-  const language = getConfig().appearance.language === 'vi' ? 'vi' : 'en'
-  writeFileSync(path, buildTemplate(options.date, options.daily, language), { encoding: 'utf8' })
+  writeFileSync(path, buildTemplate(options.date, options.daily), { encoding: 'utf8' })
   log.info(`draft created: ${path}`)
   return { path, created: true, date: options.date }
 }
@@ -197,10 +160,29 @@ export function parseDraft(content: string): { title: string; tags: string[]; bo
   return { title: title || 'Daily solution', tags, body: body.trim() }
 }
 
+function isInsideDraftDir(candidate: string): boolean {
+  const root = resolve(draftDir())
+  const resolved = resolve(candidate)
+  const rel = relative(root, resolved)
+  return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+function resolveDraftPath(date: string, path?: string): string | undefined {
+  if (path) {
+    const candidate = resolve(path)
+    if (!candidate.toLowerCase().endsWith('.md') || !isInsideDraftDir(candidate)) return undefined
+    return existsSync(candidate) ? candidate : undefined
+  }
+  const found = findDraft(date)
+  if (!found) return undefined
+  const resolved = resolve(found)
+  return isInsideDraftDir(resolved) && existsSync(resolved) ? resolved : undefined
+}
+
 /** Read a draft (today's by default) with its front matter already parsed. */
 export function readDraft(date: string, path?: string): DraftContent | null {
-  const target = path && existsSync(path) ? path : findDraft(date)
-  if (!target || !existsSync(target)) return null
+  const target = resolveDraftPath(date, path)
+  if (!target) return null
   const content = readFileSync(target, 'utf8')
   const parsed = parseDraft(content)
   return { path: target, content, title: parsed.title, tags: parsed.tags, body: parsed.body }
@@ -214,7 +196,13 @@ export function stripFrontMatter(content: string): string {
 
 /** Open the draft in the OS default editor. */
 export async function openDraftFile(date: string, path?: string): Promise<string> {
-  const target = path && existsSync(path) ? path : findDraft(date)
+  if (path) {
+    const candidate = resolve(path)
+    if (!candidate.toLowerCase().endsWith('.md') || !isInsideDraftDir(candidate)) {
+      throw new Error('Draft path must be a .md file inside the drafts folder')
+    }
+  }
+  const target = resolveDraftPath(date, path)
   if (!target) throw new Error('No draft for today yet — create one first')
   const error = await shell.openPath(target)
   if (error) throw new Error(error)

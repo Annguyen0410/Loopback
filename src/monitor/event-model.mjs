@@ -142,7 +142,15 @@ function hash(input) {
 
 export function eventKey(input = {}) {
   const source = text(input.source || input.sourceName, 60).toLowerCase();
-  const external = text(input.externalId || input.id || input.key, 180);
+  const suppliedId = text(input.id, 180);
+  /* A generated "ev-…" id must never become the identity: it changes as soon as
+     the event is reloaded from disk, which would duplicate every event. */
+  const external = text(
+    input.externalId ||
+    ((suppliedId && !suppliedId.startsWith("ev-")) ? suppliedId : "") ||
+    input.key,
+    180
+  );
   if (external) return source + "|" + external;
   const url = safeExternalUrl(input.url);
   if (url) return source + "|" + url;
@@ -155,8 +163,13 @@ export function normaliseEvent(input = {}, { now = Date.now() } = {}) {
   const severity = normaliseSeverity(input.severity || input.sev);
   const eventTime = parseEventTime(input.eventTime || input.time);
   const observedAt = parseEventTime(input.observedAt || input.fetchedAt) || now;
-  const lat = Number(input.lat);
-  const lng = Number(input.lng);
+  const toNumber = value => {
+    if (value === null || value === undefined) return NaN;
+    if (typeof value === "string" && value.trim() === "") return NaN;
+    return Number(value);
+  };
+  const lat = toNumber(input.lat);
+  const lng = toNumber(input.lng);
   const hasPoint = Number.isFinite(lat) && Number.isFinite(lng) &&
     lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
   const rawCountry = text(input.country, 60);
@@ -164,10 +177,30 @@ export function normaliseEvent(input = {}, { now = Date.now() } = {}) {
   const countryName = country ? countryLabel(country) : "";
   const source = text(input.source || input.sourceName || "Unknown source", 60);
   const title = text(input.title || input.headline, 240);
+  const suppliedId = text(input.id, 80);
+  const externalId = text(
+    input.externalId ||
+    (suppliedId && !suppliedId.startsWith("ev-") ? suppliedId : "") ||
+    input.key,
+    180
+  );
+  const computedKey = eventKey({
+    source,
+    externalId,
+    url: input.url,
+    category,
+    title,
+    eventTime: input.eventTime || input.time
+  });
+  /* Older stored rows already carry the key they were merged under; keeping it
+     stops a reload from re-keying them into duplicates. New rows derive the
+     same key again because externalId is stored on the record now. */
+  const dedupeKey = text(input.dedupeKey, 260) || computedKey;
 
   return {
-    id: text(input.id, 80) || ("ev-" + hash(eventKey({ ...input, category, source }))),
-    dedupeKey: eventKey({ ...input, category, source }),
+    id: suppliedId || ("ev-" + hash(computedKey)),
+    dedupeKey,
+    externalId,
     category,
     family: categoryFamily(category),
     severity,
@@ -180,7 +213,7 @@ export function normaliseEvent(input = {}, { now = Date.now() } = {}) {
     countryName,
     lat: hasPoint ? lat : null,
     lng: hasPoint ? lng : null,
-    value: Number.isFinite(Number(input.value)) ? Number(input.value) : null,
+    value: Number.isFinite(toNumber(input.value)) ? toNumber(input.value) : null,
     quality: ["official", "media", "derived", "reference", "unknown"].includes(input.quality)
       ? input.quality : "unknown",
     eventTime,

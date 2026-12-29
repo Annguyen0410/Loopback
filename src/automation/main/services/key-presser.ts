@@ -48,12 +48,14 @@ function broadcast(): void {
   const status = getStatus()
   const win = primaryWindow()
   if (!win) return
-  try { win.webContents.send(PUSH.clickerStatus, status) } catch { /* window is closing */ }
+  try { win.webContents.send(PUSH.keyerStatus, status) } catch { /* window is closing */ }
 }
 
 function validateConfig(config: KeyPresserConfig): void {
-  if (!(config.key in KEY_CHOICES)) {
-    throw new Error(`Unsupported key: ${config.key}. Choose one from the list.`)
+  if (!config || typeof config !== 'object') throw new Error('Invalid key presser configuration')
+  const key = typeof config.key === 'string' ? config.key : ''
+  if (!Object.prototype.hasOwnProperty.call(KEY_CHOICES, key)) {
+    throw new Error(`Unsupported key: ${String(config.key)}. Choose one from the list.`)
   }
   if (!Number.isFinite(config.intervalMs) || config.intervalMs < 50) {
     throw new Error('Interval must be at least 50 ms')
@@ -63,20 +65,21 @@ function validateConfig(config: KeyPresserConfig): void {
 export function startKeyPresser(config: KeyPresserConfig): KeyPresserStatus {
   if (running) throw new Error('Key presser is already running')
   validateConfig(config)
-  loadKbd()
+  const kbdApi = loadKbd()
+  const hold = config.hold === true
 
   currentVk = KEY_CHOICES[config.key]
-  currentHold = config.hold
+  currentHold = hold
   presses = 0
   running = true
-  setState('keyer.lastConfig', config)
+  setState('keyer.lastConfig', { key: config.key, intervalMs: Math.max(50, config.intervalMs), hold })
 
-  const kbdApi = loadKbd()
-  if (config.hold) {
+  if (hold) {
     kbdApi.keybdEvent(currentVk, 0, 0, 0) // press down and hold
     log.info(`key presser: holding ${config.key}`)
   } else {
     timer = setInterval(() => {
+      if (!running) return
       try {
         kbdApi.keybdEvent(currentVk, 0, 0, 0)
         kbdApi.keybdEvent(currentVk, 0, KEYEVENTF_KEYUP, 0)
@@ -84,7 +87,6 @@ export function startKeyPresser(config: KeyPresserConfig): KeyPresserStatus {
       } catch (err) {
         log.error(`key press failed: ${err instanceof Error ? err.message : String(err)}`)
         stopKeyPresser()
-        broadcast()
       }
     }, Math.max(50, config.intervalMs))
     log.info(`key presser started: ${config.key} every ${config.intervalMs}ms`)
@@ -94,9 +96,11 @@ export function startKeyPresser(config: KeyPresserConfig): KeyPresserStatus {
 }
 
 export function stopKeyPresser(): KeyPresserStatus {
+  let wasActive = false
   if (timer) {
     clearInterval(timer)
     timer = null
+    wasActive = true
   }
   if (running) {
     if (currentHold) {
@@ -107,8 +111,10 @@ export function stopKeyPresser(): KeyPresserStatus {
       }
     }
     running = false
+    wasActive = true
     log.info(`key presser stopped after ${presses} presses`)
   }
+  if (wasActive) broadcast()
   return getStatus()
 }
 

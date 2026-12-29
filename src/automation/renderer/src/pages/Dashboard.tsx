@@ -15,8 +15,10 @@ export default function Dashboard() {
 
   const reloadInfo = useCallback(async () => {
     const res = await window.api.app.getInfo()
-    if (res.ok && res.data) setInfo(res.data)
-    else setError(res.error ?? 'Unknown error')
+    if (res.ok && res.data) {
+      setInfo(res.data)
+      setError(null)
+    } else setError(res.error ?? 'Unknown error')
   }, [])
 
   const reloadNotifications = useCallback(async () => {
@@ -33,20 +35,26 @@ export default function Dashboard() {
     })
   }, [reloadInfo, reloadNotifications])
 
-  if (error) {
-    return (
-      <div className="page">
-        <h1>{t('dashboard.title')}</h1>
-        <div className="alert alert-error">{error}</div>
-      </div>
-    )
+  const retry = (): void => {
+    setError(null)
+    void reloadInfo()
+    void reloadNotifications()
   }
 
   if (!info) {
     return (
       <div className="page">
         <h1>{t('dashboard.title')}</h1>
-        <div className="muted">{t('common.loading')}</div>
+        {error ? (
+          <div className="alert alert-error">
+            {error}{' '}
+            <button type="button" className="btn btn-sm" onClick={retry}>
+              {t('common.retry')}
+            </button>
+          </div>
+        ) : (
+          <div className="muted">{t('common.loading')}</div>
+        )}
       </div>
     )
   }
@@ -56,6 +64,14 @@ export default function Dashboard() {
       <h1>{t('dashboard.title')}</h1>
       <p className="muted">{t('dashboard.subtitle')}</p>
       <p className="muted small-hint">{t('dashboard.trayHint')}</p>
+      {error && (
+        <div className="alert alert-error">
+          {error}{' '}
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            {t('common.retry')}
+          </button>
+        </div>
+      )}
 
       <div className="stat-grid">
         <div className="card stat-card">

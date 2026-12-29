@@ -69,8 +69,138 @@ export function getConfig(): AppConfig {
   }
 }
 
+function assertPatchShape(defaults: Record<string, unknown>, value: Record<string, unknown>, path: string): void {
+  for (const [key, patched] of Object.entries(value)) {
+    if (!(key in defaults)) continue // allow extra nested fields (e.g. remote.token)
+    const base = defaults[key]
+    const field = `${path}.${key}`
+    if (Array.isArray(base)) {
+      if (!Array.isArray(patched)) throw new Error(`Config "${field}" must be an array`)
+      assertArrayItems(field, patched)
+      continue
+    }
+    if (base !== null && typeof base === 'object') {
+      if (patched === null || typeof patched !== 'object' || Array.isArray(patched)) {
+        throw new Error(`Config "${field}" must be an object`)
+      }
+      assertPatchShape(base as Record<string, unknown>, patched as Record<string, unknown>, field)
+      continue
+    }
+    if (typeof base === 'string') {
+      if (typeof patched !== 'string') throw new Error(`Config "${field}" must be a string`)
+    } else if (typeof base === 'number') {
+      if (typeof patched !== 'number' || !Number.isFinite(patched)) {
+        throw new Error(`Config "${field}" must be a finite number`)
+      }
+    } else if (typeof base === 'boolean') {
+      if (typeof patched !== 'boolean') throw new Error(`Config "${field}" must be true or false`)
+    }
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function assertArrayItems(field: string, items: unknown[]): void {
+  if (field === 'social.defaultTags' || field === 'routine.hiddenSteps') {
+    if (items.some((item) => typeof item !== 'string')) {
+      throw new Error(`Config "${field}" must only contain strings`)
+    }
+    return
+  }
+  if (field === 'watchers') {
+    items.forEach((item, index) => {
+      if (
+        !isPlainObject(item) ||
+        typeof item.id !== 'string' ||
+        typeof item.name !== 'string' ||
+        typeof item.url !== 'string' ||
+        typeof item.enabled !== 'boolean' ||
+        typeof item.intervalMinutes !== 'number' ||
+        !Number.isFinite(item.intervalMinutes) ||
+        (item.mode !== undefined && item.mode !== 'hash' && item.mode !== 'gmail')
+      ) {
+        throw new Error(`Config "watchers[${index}]" is invalid`)
+      }
+    })
+    return
+  }
+  if (field === 'checkIns') {
+    items.forEach((item, index) => {
+      if (
+        !isPlainObject(item) ||
+        typeof item.id !== 'string' ||
+        typeof item.name !== 'string' ||
+        typeof item.url !== 'string' ||
+        (item.method !== 'GET' && item.method !== 'POST') ||
+        typeof item.enabled !== 'boolean'
+      ) {
+        throw new Error(`Config "checkIns[${index}]" is invalid`)
+      }
+    })
+    return
+  }
+  if (field === 'routine.extras') {
+    items.forEach((item, index) => {
+      if (
+        !isPlainObject(item) ||
+        typeof item.id !== 'string' ||
+        typeof item.title !== 'string' ||
+        typeof item.enabled !== 'boolean'
+      ) {
+        throw new Error(`Config "routine.extras[${index}]" is invalid`)
+      }
+    })
+    return
+  }
+  if (field === 'routine.browserCheckIns') {
+    items.forEach((item, index) => {
+      if (
+        !isPlainObject(item) ||
+        typeof item.id !== 'string' ||
+        typeof item.name !== 'string' ||
+        typeof item.url !== 'string' ||
+        typeof item.enabled !== 'boolean'
+      ) {
+        throw new Error(`Config "routine.browserCheckIns[${index}]" is invalid`)
+      }
+    })
+    return
+  }
+  if (items.some((item) => !isPlainObject(item))) {
+    throw new Error(`Config "${field}" must only contain objects`)
+  }
+}
+
+/** Validate a config patch before persisting so malformed input can't brick the app. */
+export function validateConfigPatch(patch: unknown): Record<string, unknown> {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new Error('Config patch must be an object')
+  }
+  const record = patch as Record<string, unknown>
+  const defaults = DEFAULT_CONFIG as unknown as Record<string, unknown>
+  for (const [key, value] of Object.entries(record)) {
+    const base = defaults[key]
+    if (base === undefined) throw new Error(`Unknown config section: "${key}"`)
+    if (Array.isArray(base)) {
+      if (!Array.isArray(value)) throw new Error(`Config "${key}" must be an array`)
+      assertArrayItems(key, value)
+      continue
+    }
+    if (base !== null && typeof base === 'object') {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error(`Config "${key}" must be an object`)
+      }
+      assertPatchShape(base as Record<string, unknown>, value as Record<string, unknown>, key)
+    }
+  }
+  return record
+}
+
 export function patchConfig(patch: Record<string, unknown>): AppConfig {
-  const merged = mergeConfig(getConfig(), patch)
+  const validated = validateConfigPatch(patch)
+  const merged = mergeConfig(getConfig(), validated)
   getDb()
     .prepare(
       'INSERT INTO kv_config (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json'

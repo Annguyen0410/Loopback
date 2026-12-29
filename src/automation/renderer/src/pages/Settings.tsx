@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type {
   AppConfig,
-  AppLanguage,
   CheckInConfig,
+  DeepPartial,
   RemoteInfo,
   UrlWatcherConfig,
   WatcherTestResult
@@ -26,6 +26,52 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}</span>
     </label>
+  )
+}
+
+/** Number field that keeps a local draft while typing and commits one clamped value on blur/Enter. */
+function NumberInput({
+  value,
+  min,
+  max,
+  fallback,
+  onCommit
+}: {
+  value: number
+  min: number
+  max?: number
+  fallback: number
+  onCommit: (value: number) => void
+}) {
+  const [draft, setDraft] = useState(String(value))
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(String(value))
+  }, [value, focused])
+
+  const commit = (): void => {
+    const parsed = draft.trim() === '' ? NaN : Number(draft)
+    const raw = Number.isFinite(parsed) ? parsed : fallback
+    const clamped = Math.min(max ?? Number.MAX_SAFE_INTEGER, Math.max(min, Math.round(raw)))
+    setDraft(String(clamped))
+    setFocused(false)
+    if (clamped !== value) onCommit(clamped)
+  }
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+    />
   )
 }
 
@@ -60,23 +106,34 @@ export default function Settings() {
 
   const remoteToggle = async (v: boolean) => {
     const res = await window.api.remote.setEnabled(v)
-    if (res.ok && res.data) setRemote(res.data)
-    else setError(res.error ?? 'Unknown error')
+    if (res.ok && res.data) {
+      setRemote(res.data)
+      setError(null)
+    } else setError(res.error ?? 'Unknown error')
   }
   const remoteSetPort = async (port: number) => {
     const res = await window.api.remote.setPort(port)
-    if (res.ok && res.data) setRemote(res.data)
-    else setError(res.error ?? 'Unknown error')
+    if (res.ok && res.data) {
+      setRemote(res.data)
+      setError(null)
+    } else setError(res.error ?? 'Unknown error')
   }
   const remoteRotate = async () => {
     const res = await window.api.remote.rotateToken()
-    if (res.ok && res.data) setRemote(res.data)
+    if (res.ok && res.data) {
+      setRemote(res.data)
+      setError(null)
+    } else setError(res.error ?? 'Unknown error')
   }
   const remoteCopy = async () => {
     if (!remote?.url) return
-    await navigator.clipboard.writeText(remote.url)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1500)
+    try {
+      await navigator.clipboard.writeText(remote.url)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not copy to the clipboard')
+    }
   }
 
   useEffect(() => {
@@ -96,10 +153,11 @@ export default function Settings() {
     })
   }, [])
 
-  const patch = async (partial: Partial<AppConfig>) => {
+  const patch = async (partial: DeepPartial<AppConfig>) => {
     const res = await window.api.config.set(partial)
     if (res.ok && res.data) {
       setConfig(res.data)
+      setError(null)
       setSaved(true)
       window.setTimeout(() => setSaved(false), 1500)
     } else {
@@ -176,11 +234,10 @@ export default function Settings() {
           <div>
             <span className="appearance-label">{t('settings.language')}</span>
             <select
-              value={config.appearance.language}
-              onChange={(e) => {
-                const language = e.target.value as AppLanguage
-                setLanguage(language)
-                void patch({ appearance: { ...config.appearance, language } })
+              value="en"
+              onChange={() => {
+                setLanguage('en')
+                void patch({ appearance: { language: 'en' } })
               }}
             >
               {LANGUAGES.map((option) => (
@@ -202,7 +259,7 @@ export default function Settings() {
                   aria-pressed={config.appearance.theme === choice.value}
                   onClick={() => {
                     setAppearance({ theme: choice.value, accent: config.appearance.accent })
-                    void patch({ appearance: { ...config.appearance, theme: choice.value } })
+                    void patch({ appearance: { theme: choice.value } })
                   }}
                 >
                   <span>{choice.icon}</span>
@@ -226,7 +283,7 @@ export default function Settings() {
                   aria-pressed={config.appearance.accent === accent.value}
                   onClick={() => {
                     setAppearance({ theme: config.appearance.theme, accent: accent.value })
-                    void patch({ appearance: { ...config.appearance, accent: accent.value } })
+                    void patch({ appearance: { accent: accent.value } })
                   }}
                 />
               ))}
@@ -240,21 +297,19 @@ export default function Settings() {
         <h2 style={{ marginTop: 0 }}>{t('settings.sectionSecurity')}</h2>
         <label className="block-label" style={{ maxWidth: 260 }}>
           <span>{t('settings.clipboardClear')}</span>
-          <input
-            type="number"
+          <NumberInput
+            value={config.security.clipboardClearSeconds}
             min={0}
             max={600}
-            value={config.security.clipboardClearSeconds}
-            onChange={(e) =>
-              void patch({ security: { ...config.security, clipboardClearSeconds: Number(e.target.value) || 0 } })
-            }
+            fallback={0}
+            onCommit={(v) => void patch({ security: { clipboardClearSeconds: v } })}
           />
         </label>
         <div className="toggle-row" style={{ marginTop: 0 }}>
           <Toggle
             label={t('settings.autoHideSecrets')}
             checked={config.security.autoHideSecrets}
-            onChange={(v) => void patch({ security: { ...config.security, autoHideSecrets: v } })}
+            onChange={(v) => void patch({ security: { autoHideSecrets: v } })}
           />
         </div>
         <p className="muted small-hint">{t('settings.clipboardClearHint')}</p>
@@ -264,18 +319,18 @@ export default function Settings() {
       <div className="card">
         <h2 style={{ marginTop: 0 }}>{t('settings.sectionNotifications')}</h2>
         <div className="toggle-row">
-          <Toggle label={t('settings.notificationsEnabled')} checked={config.notifications.enabled} onChange={(v) => void patch({ notifications: { ...config.notifications, enabled: v } })} />
-          <Toggle label={t('settings.sound')} checked={config.notifications.sound} onChange={(v) => void patch({ notifications: { ...config.notifications, sound: v } })} />
-          <Toggle label={t('settings.leetcodeNotif')} checked={config.notifications.leetcode} onChange={(v) => void patch({ notifications: { ...config.notifications, leetcode: v } })} />
-          <Toggle label={t('settings.watchersNotif')} checked={config.notifications.watchers} onChange={(v) => void patch({ notifications: { ...config.notifications, watchers: v } })} />
+          <Toggle label={t('settings.notificationsEnabled')} checked={config.notifications.enabled} onChange={(v) => void patch({ notifications: { enabled: v } })} />
+          <Toggle label={t('settings.sound')} checked={config.notifications.sound} onChange={(v) => void patch({ notifications: { sound: v } })} />
+          <Toggle label={t('settings.leetcodeNotif')} checked={config.notifications.leetcode} onChange={(v) => void patch({ notifications: { leetcode: v } })} />
+          <Toggle label={t('settings.watchersNotif')} checked={config.notifications.watchers} onChange={(v) => void patch({ notifications: { watchers: v } })} />
         </div>
       </div>
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>{t('settings.sectionAutomation')}</h2>
         <div className="toggle-row">
-          <Toggle label={t('settings.headless')} checked={config.automation.headless} onChange={(v) => void patch({ automation: { ...config.automation, headless: v } })} />
-          <Toggle label={t('settings.mimicHuman')} checked={config.automation.mimicHuman} onChange={(v) => void patch({ automation: { ...config.automation, mimicHuman: v } })} />
+          <Toggle label={t('settings.headless')} checked={config.automation.headless} onChange={(v) => void patch({ automation: { headless: v } })} />
+          <Toggle label={t('settings.mimicHuman')} checked={config.automation.mimicHuman} onChange={(v) => void patch({ automation: { mimicHuman: v } })} />
         </div>
       </div>
 
@@ -289,7 +344,7 @@ export default function Settings() {
               type="text"
               defaultValue={config.alerts.discordWebhookUrl ?? ''}
               placeholder="https://discord.com/api/webhooks/…"
-              onBlur={(e) => void patch({ alerts: { ...config.alerts, discordWebhookUrl: e.target.value.trim() || undefined } })}
+              onBlur={(e) => void patch({ alerts: { discordWebhookUrl: e.target.value.trim() || undefined } })}
             />
           </label>
           <label>
@@ -297,7 +352,7 @@ export default function Settings() {
             <input
               type="password"
               defaultValue={config.alerts.telegramBotToken ?? ''}
-              onBlur={(e) => void patch({ alerts: { ...config.alerts, telegramBotToken: e.target.value.trim() || undefined } })}
+              onBlur={(e) => void patch({ alerts: { telegramBotToken: e.target.value.trim() || undefined } })}
             />
           </label>
           <label>
@@ -305,14 +360,14 @@ export default function Settings() {
             <input
               type="text"
               defaultValue={config.alerts.telegramChatId ?? ''}
-              onBlur={(e) => void patch({ alerts: { ...config.alerts, telegramChatId: e.target.value.trim() || undefined } })}
+              onBlur={(e) => void patch({ alerts: { telegramChatId: e.target.value.trim() || undefined } })}
             />
           </label>
         </div>
         <div className="toggle-row">
-          <Toggle label={t('settings.alertsWatcher')} checked={config.alerts.events.watcher} onChange={(v) => void patch({ alerts: { ...config.alerts, events: { ...config.alerts.events, watcher: v } } })} />
-          <Toggle label={t('settings.alertsLeetcode')} checked={config.alerts.events.leetcode} onChange={(v) => void patch({ alerts: { ...config.alerts, events: { ...config.alerts.events, leetcode: v } } })} />
-          <Toggle label={t('settings.alertsCheckin')} checked={config.alerts.events.checkin} onChange={(v) => void patch({ alerts: { ...config.alerts, events: { ...config.alerts.events, checkin: v } } })} />
+          <Toggle label={t('settings.alertsWatcher')} checked={config.alerts.events.watcher} onChange={(v) => void patch({ alerts: { events: { watcher: v } } })} />
+          <Toggle label={t('settings.alertsLeetcode')} checked={config.alerts.events.leetcode} onChange={(v) => void patch({ alerts: { events: { leetcode: v } } })} />
+          <Toggle label={t('settings.alertsCheckin')} checked={config.alerts.events.checkin} onChange={(v) => void patch({ alerts: { events: { checkin: v } } })} />
         </div>
         <button className="btn" onClick={() => void window.api.alerts.test().then((res) => { if (!res.ok) setError(res.error ?? 'Unknown error') })}>
           {t('settings.testAlerts')}
@@ -332,12 +387,12 @@ export default function Settings() {
             <div className="form-grid" style={{ marginBottom: 12 }}>
               <label>
                 <span>{t('settings.remotePort')}</span>
-                <input
-                  type="number"
+                <NumberInput
+                  value={remote.port}
                   min={1024}
                   max={65535}
-                  defaultValue={remote.port}
-                  onBlur={(e) => void remoteSetPort(Number(e.target.value) || 8787)}
+                  fallback={8787}
+                  onCommit={(v) => void remoteSetPort(v)}
                 />
               </label>
               <div className="btn-row" style={{ alignSelf: 'end' }}>
@@ -385,7 +440,7 @@ export default function Settings() {
                   <input type="checkbox" checked={watcher.enabled}
                     onChange={(e) => setWatchers((list) => list.map((w, i) => (i === index ? { ...w, enabled: e.target.checked } : w)))} />
                 </label>
-                <button className="btn btn-sm btn-danger" onClick={() => void saveLists(watchers.filter((_, i) => i !== index), checkIns)}>✕</button>
+                <button className="btn btn-sm btn-danger" aria-label={t('common.remove')} title={t('common.remove')} onClick={() => void saveLists(watchers.filter((_, i) => i !== index), checkIns)}>✕</button>
               </div>
             <div className="row-editor sub-row">
               <button
@@ -440,7 +495,7 @@ export default function Settings() {
           <div className="btn-row" style={{ marginTop: 10 }}>
             <button
               className="btn btn-sm"
-              onClick={() => void saveLists([...watchers, { id: newId(), name: '', url: '', intervalMinutes: 5, enabled: true }], checkIns)}
+              onClick={() => setWatchers((list) => [...list, { id: newId(), name: '', url: '', intervalMinutes: 5, enabled: true }])}
             >
               + {t('settings.addWatcher')}
             </button>
@@ -477,13 +532,13 @@ export default function Settings() {
                 <input type="checkbox" checked={checkIn.enabled}
                   onChange={(e) => setCheckIns((list) => list.map((c, i) => (i === index ? { ...c, enabled: e.target.checked } : c)))} />
               </label>
-              <button className="btn btn-sm btn-danger" onClick={() => void saveLists(watchers, checkIns.filter((_, i) => i !== index))}>✕</button>
+              <button className="btn btn-sm btn-danger" aria-label={t('common.remove')} title={t('common.remove')} onClick={() => void saveLists(watchers, checkIns.filter((_, i) => i !== index))}>✕</button>
             </div>
           ))}
           <div className="btn-row" style={{ marginTop: 10 }}>
             <button
               className="btn btn-sm"
-              onClick={() => void saveLists(watchers, [...checkIns, { id: newId(), name: '', url: '', method: 'GET', enabled: true }])}
+              onClick={() => setCheckIns((list) => [...list, { id: newId(), name: '', url: '', method: 'GET', enabled: true }])}
             >
               + {t('settings.addCheckIn')}
             </button>
@@ -500,19 +555,19 @@ export default function Settings() {
           <div className="form-grid">
             <label>
               <span>{t('leetcode.pollInterval')}</span>
-              <input
-                type="number"
+              <NumberInput
+                value={config.leetcode.pollIntervalMinutes}
                 min={1}
                 max={59}
-                value={config.leetcode.pollIntervalMinutes}
-                onChange={(e) => void patch({ leetcode: { ...config.leetcode, pollIntervalMinutes: Number(e.target.value) || 5 } })}
+                fallback={5}
+                onCommit={(v) => void patch({ leetcode: { pollIntervalMinutes: v } })}
               />
             </label>
             <label className="toggle" style={{ alignSelf: 'end' }}>
               <input
                 type="checkbox"
                 checked={config.leetcode.autoOpen}
-                onChange={(e) => void patch({ leetcode: { ...config.leetcode, autoOpen: e.target.checked } })}
+                onChange={(e) => void patch({ leetcode: { autoOpen: e.target.checked } })}
               />
               <span>{t('leetcode.autoOpen')}</span>
             </label>
@@ -522,25 +577,27 @@ export default function Settings() {
               <input
                 type="text"
                 defaultValue={config.scheduler.checkInCron}
-                onBlur={(e) => void patch({ scheduler: { ...config.scheduler, checkInCron: e.target.value } })}
+                onBlur={(e) => void patch({ scheduler: { checkInCron: e.target.value } })}
               />
             </label>
             <label>
               <span>{t('settings.checkInStagger')}</span>
-              <input
-                type="number"
-                min={0}
+              <NumberInput
                 value={config.scheduler.checkInStaggerMinutes}
-                onChange={(e) => void patch({ scheduler: { ...config.scheduler, checkInStaggerMinutes: Number(e.target.value) || 0 } })}
+                min={0}
+                max={1440}
+                fallback={0}
+                onCommit={(v) => void patch({ scheduler: { checkInStaggerMinutes: v } })}
               />
             </label>
             <label>
               <span>{t('settings.defaultDelay')}</span>
-              <input
-                type="number"
-                min={100}
+              <NumberInput
                 value={config.automation.defaultDelayMs}
-                onChange={(e) => void patch({ automation: { ...config.automation, defaultDelayMs: Number(e.target.value) || 600 } })}
+                min={100}
+                max={60000}
+                fallback={600}
+                onCommit={(v) => void patch({ automation: { defaultDelayMs: v } })}
               />
             </label>
           </div>

@@ -111,9 +111,13 @@ export default function AutoClick() {
       setStatus(s)
       if (s.hotkey) setHotkey(s.hotkey)
     })
+    const unsubscribeKeyer = window.api.events.onKeyerStatus((s) => {
+      setKeyerStatus(s)
+    })
     return () => {
       window.clearInterval(poll)
       unsubscribe()
+      unsubscribeKeyer()
     }
   }, [])
 
@@ -324,35 +328,39 @@ export default function AutoClick() {
   }
 
   const startTab = async (): Promise<void> => {
-    if (!tabPoint) {
+    const picked = tabTabs.find((entry) => entry.index === tabIndex)
+    if (!tabPoint || !picked) {
       setTabNotice(t('tabclick.chooseTab'))
       return
     }
     setTabNotice(null)
     setTabBusy('start')
-    // Re-list first: the tab may have been opened after the last listing, and
-    // its index may have moved since the point was picked.
-    const tabs = await refreshTabTabs(tabEndpoint)
-    setTabBusy(null)
-    const picked = tabTabs.find((entry) => entry.index === tabIndex)
-    const tab =
-      (picked ? tabs.find((entry) => entry.url === picked.url) : undefined) ??
-      tabs.find((entry) => entry.index === tabIndex)
-    if (!tab) {
-      setTabNotice(t('tabclick.chooseTab'))
-      return
+    try {
+      // Re-list first: the tab may have been opened after the last listing, and
+      // its index may have moved since the point was picked. Only match by the
+      // exact URL the point was picked on — never by the old index.
+      const tabs = await refreshTabTabs(tabEndpoint)
+      const tab = tabs.find((entry) => entry.url === picked.url)
+      if (!tab) {
+        setTabPoint(null)
+        setTabShot(null)
+        setTabNotice(t('tabclick.tabChanged'))
+        return
+      }
+      if (tab.index !== tabIndex) setTabIndex(tab.index)
+      const res = await window.api.tabClicker.start({
+        endpoint: tabEndpoint,
+        tabIndex: tab.index,
+        tabUrl: tab.url,
+        x: tabPoint.x,
+        y: tabPoint.y,
+        ...tabConfig
+      })
+      if (res.ok && res.data) setTabStatus(res.data)
+      else setTabNotice(res.error ?? 'Unknown error')
+    } finally {
+      setTabBusy(null)
     }
-    if (tab.index !== tabIndex) setTabIndex(tab.index)
-    const res = await window.api.tabClicker.start({
-      endpoint: tabEndpoint,
-      tabIndex: tab.index,
-      tabUrl: tab.url,
-      x: tabPoint.x,
-      y: tabPoint.y,
-      ...tabConfig
-    })
-    if (res.ok && res.data) setTabStatus(res.data)
-    else setTabNotice(res.error ?? 'Unknown error')
   }
 
   const stopTab = async (): Promise<void> => {
@@ -425,7 +433,14 @@ export default function AutoClick() {
             </button>
           </div>
           {progress !== null && (
-            <div className="progress-track">
+            <div
+              className="progress-track"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+              aria-label={t('autoclick.remaining')}
+            >
               <div className="progress-fill" style={{ width: `${progress}%` }} />
             </div>
           )}

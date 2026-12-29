@@ -36,7 +36,16 @@ export default class ErrorBoundary extends Component<Props, State> {
             <button className="btn" onClick={() => this.setState({ error: null })}>
               Try again
             </button>
-            <button className="btn btn-primary" onClick={() => window.location.reload()}>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                this.setState({ error: null })
+                window.location.hash = '#/'
+              }}
+            >
+              Go to Home
+            </button>
+            <button className="btn" onClick={() => window.location.reload()}>
               Reload app
             </button>
           </div>

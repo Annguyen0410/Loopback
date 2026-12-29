@@ -44,7 +44,11 @@ function clone(value) {
  * would be exactly the data loss this whole module exists to prevent.
  */
 function normalize(doc) {
-  const out = doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : {};
+  /* The oldest store shape was a bare array of messages; migrating it must keep
+     those messages instead of normalising the array away to an empty list. */
+  const out = Array.isArray(doc)
+    ? { messages: doc }
+    : (doc && typeof doc === 'object' ? doc : {});
   if (!Array.isArray(out.messages)) out.messages = [];
   if (!Array.isArray(out.chats)) out.chats = [];
   out.messages = out.messages.filter(m => m && typeof m === 'object' && !Array.isArray(m));

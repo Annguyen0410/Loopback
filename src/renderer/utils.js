@@ -24,7 +24,12 @@ export function uid() {
 }
 
 export function esc(t) {
-  const s = document.createElement("span");
-  s.textContent = t == null ? "" : String(t);
-  return s.innerHTML;
+  /* Escapes quotes too, so the same helper is safe in attributes as well as in
+     text. Entities decode back to the original character in both positions. */
+  return String(t == null ? "" : t)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }

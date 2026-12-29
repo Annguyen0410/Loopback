@@ -10,7 +10,7 @@
  * record. GDACS stays the global source; this one is labelled US/NWS.
  */
 
-import { $, esc, escAttr } from "./utils.js";
+import { $, esc, escAttr, safeHref } from "./utils.js";
 import { fetchJSON } from "./net.js";
 import { setNwsAlerts } from "./map-layers.js";
 import { logWorldEvent } from "./events.js";
@@ -77,7 +77,7 @@ export function renderNwsAlerts(items) {
   let html = "";
   for (const it of items.slice(0, 12)) {
     const cls = it.sev === "crit" ? "crit" : it.sev === "warn" ? "warn" : "info";
-    const href = it.url ? escAttr(it.url) : "#";
+    const href = it.url ? escAttr(safeHref(it.url)) : "#";
     const meta = [it.severity, it.area].filter(Boolean).join(" · ");
     /* NWS headlines already start with the event name — "Winter Storm Watch —
        Winter Storm Watch issued…" reads like a stutter (screenshot review). */

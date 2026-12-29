@@ -148,6 +148,15 @@ async function publishLinkedIn(input: PublishPostInput): Promise<PostRecord> {
 }
 
 export async function publishPost(input: PublishPostInput): Promise<PostRecord> {
+  if (input.platform !== 'medium' && input.platform !== 'linkedin') {
+    throw new Error(`Unsupported platform: ${String(input.platform)}`)
+  }
+  if (typeof input.title !== 'string' || !input.title.trim()) {
+    throw new Error('Post title is required')
+  }
+  if (typeof input.contentMarkdown !== 'string' || !input.contentMarkdown.trim()) {
+    throw new Error('Post content is required')
+  }
   try {
     return input.platform === 'medium' ? await publishMedium(input) : await publishLinkedIn(input)
   } catch (err) {

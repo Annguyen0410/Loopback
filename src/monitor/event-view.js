@@ -8,6 +8,7 @@
  */
 
 import { $, esc, escAttr, safeHref } from "./utils.js";
+import { FEEDS } from "./net.js";
 import { categoryLabel, eventMatchesCountry, formatAge } from "./event-model.mjs";
 import { allEvents, eventById, getEvents, subscribeEvents } from "./event-store.js";
 import { isPinned, pinnedEvents, savedEventById, subscribePins, togglePin } from "./pins.js";
@@ -120,9 +121,9 @@ function renderList() {
       " · last " + state.hours + "h" + (state.country ? " · " + (state.countryLabel || state.country) : "");
   }
   if (!rows.length) {
-    const failed = $("evFeedError");
+    const anyOffline = Object.values(FEEDS).some(f => f && f.status === "OFFLINE");
     list.innerHTML = '<div class="panel-empty">' +
-      (failed && failed.textContent ? "No matching events — some feeds are offline (see FEED STATUS)." : "No matching events in this window.") +
+      (anyOffline ? "No matching events — some feeds are offline (see FEED STATUS)." : "No matching events in this window.") +
       "</div>";
     return;
   }
@@ -137,7 +138,7 @@ function renderList() {
       '<span class="evt-sev ' + sev + '"></span>' +
       '<span class="evt-body"><span class="evt-cat">' + esc(event.category) + "</span>" +
       '<span class="evt-title">' + esc(event.title) + "</span>" +
-      '<span class="evt-meta">' + esc(event.source) + " · " + esc(event.timeUnknown ? "time not reported" : formatAge(event.eventTime)) + where + "</span></span>" +
+      '<span class="evt-meta">' + esc(event.source) + " · " + esc(event.timeUnknown ? "time not reported" : formatAge(event.eventTime)) + esc(where) + "</span></span>" +
       "</div>";
   }
   list.innerHTML = html;

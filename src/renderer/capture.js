@@ -25,6 +25,7 @@ let recTick = null;
 let recStart = 0;
 let isRec = false;
 let starting = false;
+let stopping = false;
 let camEnabled = true;
 let micEnabled = true;
 let paused = false;
@@ -335,13 +336,13 @@ function setRecWindowUnthrottled(on) {
 }
 
 async function stopRec(save = true) {
+  if (stopping) return;
+  stopping = true;
+  try {
   // Any camera still opening belongs to the session that just ended.
   recSession++;
   const rec = mediaRecorder;
   mediaRecorder = null;
-  const chunks = recChunks;
-  recChunks = [];
-  const willSave = !!rec && save && chunks.length > 0;
 
   if (rec) {
     try {
@@ -359,6 +360,12 @@ async function stopRec(save = true) {
       });
     } catch {}
   }
+
+  // Take the chunks only after stop() settled: the final dataavailable event
+  // fires during the await and still pushes into recChunks.
+  const chunks = recChunks;
+  recChunks = [];
+  const willSave = !!rec && save && chunks.length > 0;
 
   stopTracks();
   setRecUi(false);
@@ -392,6 +399,9 @@ async function stopRec(save = true) {
   } catch (e) {
     toast("Save failed", "Save failed");
     console.error(e);
+  }
+  } finally {
+    stopping = false;
   }
 }
 

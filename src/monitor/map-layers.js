@@ -339,15 +339,29 @@ function renderPorts() {
 const CABLE_GEO_URL = "https://www.submarinecablemap.com/api/v3/cable/cable-geo.json";
 let cableData = null;
 let cablesLoading = false;
+let cableRetryTimer = null;
+const CABLE_RETRY_MS = 60 * 1000;
 
 async function loadCables() {
   if (cableData || cablesLoading) return;
+  if (cableRetryTimer) { clearTimeout(cableRetryTimer); cableRetryTimer = null; }
   cablesLoading = true;
   try {
     const geo = await fetchJSON("cables", CABLE_GEO_URL, { timeout: 40000, direct: false });
     cableData = geo && Array.isArray(geo.features) ? geo.features : [];
-  } catch { cableData = []; }
+  } catch { cableData = null; }
   cablesLoading = false;
+  if (!cableData) {
+    /* Retry later instead of caching an empty result forever (and never
+       recurse straight back into loadCables from renderCables). */
+    if (layerState.cables) {
+      cableRetryTimer = setTimeout(() => {
+        cableRetryTimer = null;
+        if (layerState.cables) loadCables();
+      }, CABLE_RETRY_MS);
+    }
+    return;
+  }
   renderCables();
 }
 

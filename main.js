@@ -99,6 +99,7 @@ let pipMaximized = false;      // expanded popup filling the work area
 let pipPreMaxBounds = null;    // bounds to come back to when it is restored
 let pipAutoExpand = true;      // openPip() opens the chat popup (false = the bar)
 let recHideActive = false; // true while a recording keeps the app out of the video
+let contentProtectOwner = null; // webContents that turned content protection on
 let tray = null;           // system-tray icon — the app's life in the background
 let isQuitting = false;    // true only when the user really asked to quit
 let trayBalloonShown = false; // "still running" tip: once per session
@@ -604,8 +605,14 @@ function registerHandlers() {
     try {
       // Persist sidebar collapse independently if the payload omitted it.
       const cur = loadCfg();
-      const next = Object.assign({}, cur, d || {});
-      if (d && typeof d.sidebarCollapsed === "boolean") next.sidebarCollapsed = d.sidebarCollapsed;
+      const patch = d && typeof d === "object" && !Array.isArray(d) ? d : {};
+      /* The renderer sends the whole settings document, so keys omitted from it
+         were deliberately deleted (e.g. double-click reset of a panel width).
+         Only sidebarCollapsed keeps its old "persist independently" rule. */
+      const next = Object.assign({}, patch);
+      if (typeof patch.sidebarCollapsed !== "boolean" && typeof cur.sidebarCollapsed === "boolean") {
+        next.sidebarCollapsed = cur.sidebarCollapsed;
+      }
       saveCfg(next);
       /* The stored document is the truth, and every other window gets exactly that — not the sender's copy.
          Without this, a stale window could keep showing a toggle that was never written. */
@@ -688,7 +695,7 @@ function registerHandlers() {
         chatId: String((payload && payload.chatId) || "") || null, createdAt: Date.now()
       };
       list.push(rec);
-      reminders.saveReminders(REMIND_FILE(), list);
+      if (!reminders.saveReminders(REMIND_FILE(), list)) return { ok: false, error: "save-failed" };
       scheduleReminders();
       return { ok: true, reminder: rec };
     } catch (err) {
@@ -833,8 +840,10 @@ function registerHandlers() {
       if (decoded.error) return { error: decoded.error };
       const img = nativeImage.createFromBuffer(decoded.buf);
       const sz = img.getSize();
-      if (!maxWidth || sz.width <= maxWidth) return { dataUrl, width: sz.width, height: sz.height, resized: false };
-      const scaled = img.resize({ quality: "good" });
+      if (!maxWidth || !Number.isFinite(Number(maxWidth)) || sz.width <= Number(maxWidth)) return { dataUrl, width: sz.width, height: sz.height, resized: false };
+      const targetW = Math.max(1, Math.round(Number(maxWidth)));
+      const targetH = Math.max(1, Math.round(sz.height * targetW / Math.max(1, sz.width)));
+      const scaled = img.resize({ width: targetW, height: targetH, quality: "good" });
       return { dataUrl: "data:image/png;base64," + scaled.toPNG().toString("base64"), width: scaled.getSize().width, height: scaled.getSize().height, resized: true };
     } catch { return null; }
   });
@@ -992,7 +1001,16 @@ function registerHandlers() {
     if (!note && !reviewBase) return { ok: false, error: "no original" };
     try {
       if (note !== reviewNote) {
-        fs.writeFileSync(f, note ? bytes : reviewBase);
+        let outBytes = note ? bytes : reviewBase;
+        /* The annotated canvas always encodes PNG; a capture stored as .jpg/.jpeg
+           must keep JPEG bytes or its extension and content-type lie. */
+        if (note && /\.(jpe?g)$/i.test(f)) {
+          try {
+            const img = nativeImage.createFromBuffer(bytes);
+            if (!img.isEmpty()) outBytes = img.toJPEG(92);
+          } catch { /* keep the PNG bytes if conversion fails */ }
+        }
+        fs.writeFileSync(f, outBytes);
         reviewNote = note;
         BrowserWindow.getAllWindows().forEach(w => {
           if (w.isDestroyed() || w === reviewWin) return;
@@ -1396,6 +1414,7 @@ function registerHandlers() {
      safety net if the recording window disappears mid-recording. */
   function releaseContentProtection() {
     recHideActive = false;
+    contentProtectOwner = null;
     for (const w of [win, pipWin, camWin]) {
       if (!w || w.isDestroyed()) continue;
       try { w.setContentProtection(false); } catch {}
@@ -1407,10 +1426,19 @@ function registerHandlers() {
      shows the screen plus the camera bubble — never the floating bar, HUD or
      live preview. Only the chat windows are touched: a quick note or the
      monitor dashboard on screen should still be recorded. */
-  ipcMain.handle("capture:setContentProtection", (_, on) => {
+  ipcMain.handle("capture:setContentProtection", (e, on) => {
     const hide = !!on;
     if (!hide) { releaseContentProtection(); return { ok: true, windows: 0 }; }
     recHideActive = true;
+    const sender = e && e.sender;
+    if (sender && contentProtectOwner !== sender) {
+      contentProtectOwner = sender;
+      try {
+        sender.once("destroyed", () => {
+          if (contentProtectOwner === sender) releaseContentProtection();
+        });
+      } catch {}
+    }
     let windows = 0;
     for (const w of [win, pipWin, camWin]) {
       if (!w || w.isDestroyed()) continue;
@@ -1424,18 +1452,36 @@ function registerHandlers() {
      frames at all. The window doing the recording asks for this while it runs
      (and lets go when it stops, on discard and on error). */
   let recThrottleOff = new Set();
+  const recThrottleWatched = new WeakSet();
   let sleepBlockerId = null;
-  ipcMain.handle("capture:recordingActive", (e, on) => {
-    const active = !!on;
-    try { e.sender.setBackgroundThrottling(!active); } catch {}
-    if (active) recThrottleOff.add(e.sender);
-    else recThrottleOff.delete(e.sender);
+  function syncSleepBlocker() {
     if (recThrottleOff.size && sleepBlockerId === null) {
       try { sleepBlockerId = powerSaveBlocker.start("prevent-display-sleep"); } catch { sleepBlockerId = null; }
     } else if (!recThrottleOff.size && sleepBlockerId !== null) {
       try { powerSaveBlocker.stop(sleepBlockerId); } catch {}
       sleepBlockerId = null;
     }
+  }
+  ipcMain.handle("capture:recordingActive", (e, on) => {
+    const active = !!on;
+    const sender = e && e.sender;
+    try { if (sender) sender.setBackgroundThrottling(!active); } catch {}
+    if (sender) {
+      if (active) recThrottleOff.add(sender);
+      else recThrottleOff.delete(sender);
+      /* A window closed mid-recording never sends "false"; drop it on destroy
+         so the display-sleep blocker cannot outlive the recording. */
+      if (active && !recThrottleWatched.has(sender)) {
+        recThrottleWatched.add(sender);
+        try {
+          sender.once("destroyed", () => {
+            recThrottleOff.delete(sender);
+            syncSleepBlocker();
+          });
+        } catch {}
+      }
+    }
+    syncSleepBlocker();
     return { ok: true, active: active, holders: recThrottleOff.size };
   });
 

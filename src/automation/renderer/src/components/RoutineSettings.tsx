@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { AppConfig, BrowserCheckInConfig, BrowserCheckInResult, RoutineExtra } from '@shared/types'
+import type { AppConfig, BrowserCheckInConfig, BrowserCheckInResult, DeepPartial, RoutineExtra } from '@shared/types'
 import { CREDENTIAL_TYPE_LABELS } from '@shared/constants'
 import { useApiKeys } from '../hooks/useApiKeys'
 
@@ -32,7 +32,7 @@ export default function RoutineSettings({
   patch
 }: {
   config: AppConfig
-  patch: (partial: Partial<AppConfig>) => Promise<void>
+  patch: (partial: DeepPartial<AppConfig>) => Promise<void>
 }) {
   const { t } = useTranslation()
   // Browser logins need the identifier too → include password pairs.
@@ -51,12 +51,12 @@ export default function RoutineSettings({
 
   const saveExtras = async (next: RoutineExtra[]) => {
     setExtras(next)
-    await patch({ routine: { ...config.routine, extras: next } })
+    await patch({ routine: { extras: next } })
   }
 
   const saveCheckIns = async (next: BrowserCheckInConfig[]) => {
     setCheckIns(next)
-    await patch({ routine: { ...config.routine, browserCheckIns: next } })
+    await patch({ routine: { browserCheckIns: next } })
   }
 
   const updateCheckIn = (index: number, partial: Partial<BrowserCheckInConfig>) => {
@@ -118,7 +118,7 @@ export default function RoutineSettings({
           <input
             type="checkbox"
             checked={config.routine.autoEnabled}
-            onChange={(e) => void patch({ routine: { ...config.routine, autoEnabled: e.target.checked } })}
+            onChange={(e) => void patch({ routine: { autoEnabled: e.target.checked } })}
           />
           <span>
             <strong>{t('routine.autoEnabled')}</strong>
@@ -128,7 +128,7 @@ export default function RoutineSettings({
           <input
             type="checkbox"
             checked={config.routine.autoDraft}
-            onChange={(e) => void patch({ routine: { ...config.routine, autoDraft: e.target.checked } })}
+            onChange={(e) => void patch({ routine: { autoDraft: e.target.checked } })}
           />
           <span>{t('routine.autoDraft')}</span>
         </label>
@@ -136,7 +136,7 @@ export default function RoutineSettings({
           <input
             type="checkbox"
             checked={config.routine.autoPublishMedium}
-            onChange={(e) => void patch({ routine: { ...config.routine, autoPublishMedium: e.target.checked } })}
+            onChange={(e) => void patch({ routine: { autoPublishMedium: e.target.checked } })}
           />
           <span>{t('routine.autoMedium')}</span>
         </label>
@@ -144,7 +144,7 @@ export default function RoutineSettings({
           <input
             type="checkbox"
             checked={config.routine.autoPublishLinkedIn}
-            onChange={(e) => void patch({ routine: { ...config.routine, autoPublishLinkedIn: e.target.checked } })}
+            onChange={(e) => void patch({ routine: { autoPublishLinkedIn: e.target.checked } })}
           />
           <span>{t('routine.autoLinkedIn')}</span>
         </label>
@@ -155,7 +155,7 @@ export default function RoutineSettings({
           <input
             type="text"
             defaultValue={config.routine.autoCron}
-            onBlur={(e) => void patch({ routine: { ...config.routine, autoCron: e.target.value } })}
+            onBlur={(e) => void patch({ routine: { autoCron: e.target.value } })}
           />
         </label>
         <label>
@@ -164,7 +164,7 @@ export default function RoutineSettings({
             type="text"
             placeholder={t('routine.leetcodeUsernameHint')}
             defaultValue={config.routine.leetcodeUsername}
-            onBlur={(e) => void patch({ routine: { ...config.routine, leetcodeUsername: e.target.value.trim() } })}
+            onBlur={(e) => void patch({ routine: { leetcodeUsername: e.target.value.trim() } })}
           />
         </label>
       </div>
@@ -181,7 +181,7 @@ export default function RoutineSettings({
                 const hidden = e.target.checked
                   ? config.routine.hiddenSteps.filter((id) => id !== stepId)
                   : [...new Set([...config.routine.hiddenSteps, stepId])]
-                void patch({ routine: { ...config.routine, hiddenSteps: hidden } })
+                void patch({ routine: { hiddenSteps: hidden } })
               }}
             />
             <span>{t(`daily.step.${stepId}.title`)}</span>
@@ -212,7 +212,12 @@ export default function RoutineSettings({
               onChange={(e) => setExtras((list) => list.map((it, i) => (i === index ? { ...it, enabled: e.target.checked } : it)))}
             />
           </label>
-          <button className="btn btn-sm btn-danger" onClick={() => void saveExtras(extras.filter((_, i) => i !== index))}>
+          <button
+            className="btn btn-sm btn-danger"
+            aria-label={t('common.remove')}
+            title={t('common.remove')}
+            onClick={() => void saveExtras(extras.filter((_, i) => i !== index))}
+          >
             ✕
           </button>
         </div>
@@ -255,7 +260,12 @@ export default function RoutineSettings({
                 onChange={(e) => updateCheckIn(index, { enabled: e.target.checked })}
               />
             </label>
-            <button className="btn btn-sm btn-danger" onClick={() => void saveCheckIns(checkIns.filter((_, i) => i !== index))}>
+            <button
+              className="btn btn-sm btn-danger"
+              aria-label={t('common.remove')}
+              title={t('common.remove')}
+              onClick={() => void saveCheckIns(checkIns.filter((_, i) => i !== index))}
+            >
               ✕
             </button>
           </div>

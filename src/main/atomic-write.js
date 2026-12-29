@@ -38,7 +38,7 @@ function temporaryPath(file) {
  * refused and the text had to be written in place — the caller never has to care which, but the difference is
  * reported so a test can tell them apart.
  */
-function writeFileAtomicSync(file, text) {
+function writeFileAtomicSync(file, text, keepBackup = true) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   const temporary = temporaryPath(file);
@@ -46,7 +46,7 @@ function writeFileAtomicSync(file, text) {
   try {
     // The previous version *before* it is replaced: after the rename it is gone for good, and it is the only
     // thing a recovery could read.
-    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}${BACKUP_SUFFIX}`);
+    if (keepBackup && fs.existsSync(file)) fs.copyFileSync(file, `${file}${BACKUP_SUFFIX}`);
   } catch {
     // A backup that cannot be made must not stop the save the user is waiting for.
   }
@@ -104,7 +104,9 @@ function readJsonSync(file, fallback) {
   if (parsed.ok) return parsed.value;
   const fromBackup = parse(`${file}${BACKUP_SUFFIX}`);
   if (!fromBackup.ok) return fallback;
-  try { writeFileAtomicSync(file, JSON.stringify(fromBackup.value)); } catch { /* readable this run regardless */ }
+  // The main file is the corrupt one: writing the recovered copy back must not
+  // overwrite the good backup with it.
+  try { writeFileAtomicSync(file, JSON.stringify(fromBackup.value), false); } catch { /* readable this run regardless */ }
   return fromBackup.value;
 }
 

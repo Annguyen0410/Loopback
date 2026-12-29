@@ -2,7 +2,7 @@
  * Geopolitics: GDELT events & IODA internet outages (both no-key).
  */
 
-import { $, esc, safeHref } from "./utils.js";
+import { $, esc, escAttr, safeHref } from "./utils.js";
 import { fetchJSON } from "./net.js";
 import { setConflict } from "./map-layers.js";
 import { logWorldEvent } from "./events.js";
@@ -184,7 +184,7 @@ export function renderIODA(events) {
         quality: "official"
       });
     }
-    html += '<div class="ioda-row" title="IODA anomaly score ' + Math.round(r.score) + ' · source ' + esc(r.ev.datasource || "?") + '">' +
+    html += '<div class="ioda-row" title="' + escAttr('IODA anomaly score ' + Math.round(r.score) + ' · source ' + (r.ev.datasource || "?")) + '">' +
       '<span class="ioda-dot" style="background:' + color + '"></span>' +
       '<span class="ioda-name">' + esc(r.name) + "</span>" +
       '<span class="ioda-bar"><span class="ioda-bar-fill" style="width:' + pct + "%;background:" + color + '"></span></span>' +

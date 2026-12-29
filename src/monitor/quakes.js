@@ -85,16 +85,18 @@ function renderQuakes() {
     if (majorOnly && f.properties.mag < 5) continue;
     const [lng, lat, depth] = f.geometry.coordinates;
     const mag = f.properties.mag;
-    const color = depthColor(depth);
+    const magNum = Number.isFinite(mag) ? mag : null;
+    const depthNum = Number.isFinite(depth) ? depth : null;
+    const color = depthColor(depthNum);
     const circle = L.circleMarker([lat, lng], {
-      radius: Math.min(28, Math.max(4, mag * 3.2)),
+      radius: Math.min(28, Math.max(4, (magNum == null ? 1.5 : magNum) * 3.2)),
       fillColor: color, color: "#000", weight: 1, opacity: 0.8, fillOpacity: 0.55
     });
     circle.bindPopup(
-      '<div class="popup-mag" style="color:' + color + '">M ' + mag.toFixed(1) + "</div>" +
+      '<div class="popup-mag" style="color:' + color + '">M ' + (magNum == null ? "?" : magNum.toFixed(1)) + "</div>" +
       // `place` comes from an external feed: escaped, never concatenated raw.
       '<div class="popup-place">' + esc(f.properties.place || "Unknown") + "</div>" +
-      '<div class="popup-row"><span class="popup-label">Depth</span><span class="popup-value">' + depth.toFixed(1) + " km</span></div>" +
+      '<div class="popup-row"><span class="popup-label">Depth</span><span class="popup-value">' + (depthNum == null ? "?" : depthNum.toFixed(1)) + " km</span></div>" +
       '<div class="popup-row"><span class="popup-label">Time</span><span class="popup-value">' + fmtTime(f.properties.time) + "</span></div>" +
       (f.properties.tsunami ? '<div class="popup-row"><span class="popup-label">Tsunami</span><span class="popup-value" style="color:#ff4444">Yes</span></div>' : "")
     );

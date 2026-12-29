@@ -19,9 +19,7 @@
   { "name": "Foreign Policy", "url": "https://foreignpolicy.com/feed/", "kind": "rss" },
   { "name": "Defense News", "url": "https://www.defensenews.com/arc/outboundfeeds/rss/", "kind": "rss" },
   { "name": "TIME", "url": "https://time.com/feed/", "kind": "rss" },
-  { "name": "VnExpress", "url": "https://vnexpress.net/rss/tin-moi-nhat.rss", "kind": "rss" },
-  { "name": "Tuổi Trẻ", "url": "https://tuoitre.vn/rss/tin-moi-nhat.rss", "kind": "rss" },
-  { "name": "Thanh Niên", "url": "https://thanhnien.vn/rss/home.rss", "kind": "rss" },
+  { "name": "New York Times", "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", "kind": "rss" },
   { "name": "UN News", "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml", "kind": "rss" },
   { "name": "WHO", "url": "https://www.who.int/rss-feeds/news-english.xml", "kind": "rss" },
 

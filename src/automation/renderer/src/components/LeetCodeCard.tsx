@@ -18,10 +18,13 @@ export default function LeetCodeCard() {
   const handleFetch = async () => {
     setError(null)
     setLoading(true)
-    const res = await window.api.leetcode.getDaily()
-    setLoading(false)
-    if (res.ok && res.data) setDaily(res.data)
-    else setError(res.error ?? 'Unknown error')
+    try {
+      const res = await window.api.leetcode.getDaily()
+      if (res.ok && res.data) setDaily(res.data)
+      else setError(res.error ?? 'Unknown error')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (

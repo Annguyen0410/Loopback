@@ -15,6 +15,8 @@ export interface AutomationNotifyInput {
   body: string
   route?: string
   priority?: 'low' | 'normal' | 'high'
+  /** Suppress the OS notification sound (notifications.sound = false). */
+  silent?: boolean
   silentIfFocused?: boolean
 }
 

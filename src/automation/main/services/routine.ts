@@ -129,16 +129,27 @@ setStepIdProvider(() => currentSteps().map((step) => step.id))
 
 // ── Today's challenge (one network call per day, then cached) ──
 
+const CHALLENGE_FAILURE_TTL_MS = 60_000
+
 async function todayChallenge(): Promise<{ daily?: LeetCodeDaily; error?: string }> {
   const date = dayKey()
-  const cached = getState<LeetCodeDaily>(`${LEETCODE_STATE_PREFIX}${date}`)
+  const cacheKey = `${LEETCODE_STATE_PREFIX}${date}`
+  const cached = getState<LeetCodeDaily>(cacheKey)
   if (cached?.date === date && cached.title) return { daily: cached }
+  const errorKey = `${cacheKey}.error`
+  const lastFailure = getState<{ message: string; at: number }>(errorKey)
+  if (lastFailure && lastFailure.at && Date.now() - lastFailure.at < CHALLENGE_FAILURE_TTL_MS) {
+    return { error: lastFailure.message }
+  }
   try {
     const daily = await fetchDaily()
-    setState(`${LEETCODE_STATE_PREFIX}${date}`, daily)
+    setState(cacheKey, daily)
+    setState(errorKey, null)
     return { daily }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) }
+    const message = err instanceof Error ? err.message : String(err)
+    setState(errorKey, { message, at: Date.now() })
+    return { error: message }
   }
 }
 
@@ -209,8 +220,11 @@ export async function getRoutineSnapshot(): Promise<RoutineSnapshot> {
 
 /** Toggle a step and keep the history row for today in sync. */
 export function toggleStep(stepId: string, done: boolean, note?: string): void {
-  setStepDone(stepId, done, note)
+  const id = typeof stepId === 'string' ? stepId.trim() : ''
+  if (!id) throw new Error('Step id is required')
   const steps = currentSteps()
+  if (!steps.some((step) => step.id === id)) throw new Error(`Unknown routine step: ${id}`)
+  setStepDone(id, done, note)
   saveDayState(materialise(getDayState(dayKey()), steps))
 }
 

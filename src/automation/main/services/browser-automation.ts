@@ -37,14 +37,61 @@ async function launchBrowser(headless: boolean): Promise<Browser> {
 
 async function humanDelay(onLog: LogFn, logs: string[], baseMs: number): Promise<void> {
   const { mimicHuman } = getConfig().automation
-  const delay = mimicHuman ? baseMs + Math.floor(Math.random() * baseMs) : baseMs
+  const base = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : 0
+  const delay = mimicHuman ? base + Math.floor(Math.random() * base) : base
   await new Promise((resolve) => setTimeout(resolve, delay))
   emit(onLog, `  … waited ${delay}ms`, logs)
 }
 
+function isSensitiveField(label: string, selector: string): boolean {
+  return /api[\s_-]*key|secret|password|passphrase|token|credential/i.test(`${label} ${selector}`)
+}
+
+function validateAutomationInput(input: RunAutomationInput): {
+  url: string
+  fields: NonNullable<RunAutomationInput['fields']>
+  modelEntries: NonNullable<RunAutomationInput['modelEntries']>
+} {
+  const url = typeof input?.url === 'string' ? input.url.trim() : ''
+  if (!url) throw new Error('Target URL is required')
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`"${url}" is not a valid URL`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only http:// and https:// URLs can be opened')
+  }
+  const fields = Array.isArray(input.fields) ? input.fields : []
+  const modelEntries = Array.isArray(input.modelEntries) ? input.modelEntries : []
+  for (const [index, field] of fields.entries()) {
+    if (!field || typeof field !== 'object') throw new Error(`Form field ${index + 1} is invalid`)
+    if (typeof field.value === 'string' && field.value.trim() && !field.selector?.trim()) {
+      throw new Error(`Field "${field.label || index + 1}" has a value but no CSS selector`)
+    }
+  }
+  for (const [entryIndex, entry] of modelEntries.entries()) {
+    if (!entry || !Array.isArray(entry.fields)) {
+      throw new Error(`Model entry ${entryIndex + 1} is invalid`)
+    }
+    for (const [fieldIndex, field] of entry.fields.entries()) {
+      if (!field || typeof field !== 'object') {
+        throw new Error(`Model entry ${entryIndex + 1}, field ${fieldIndex + 1} is invalid`)
+      }
+      if (typeof field.value === 'string' && field.value.trim() && !field.selector?.trim()) {
+        throw new Error(
+          `Model entry ${entryIndex + 1}, field "${field.label || fieldIndex + 1}" has a value but no CSS selector`
+        )
+      }
+    }
+  }
+  return { url, fields, modelEntries }
+}
+
 export async function runFormAutomation(input: RunAutomationInput, onLog: LogFn): Promise<string[]> {
   const logs: string[] = []
-  if (!input.url.trim()) throw new Error('Target URL is required')
+  const { url: targetUrl, fields, modelEntries } = validateAutomationInput(input)
 
   const config = getConfig()
   const headless = input.headless ?? config.automation.headless
@@ -58,22 +105,27 @@ export async function runFormAutomation(input: RunAutomationInput, onLog: LogFn)
     context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
     page = await context.newPage()
 
-    emit(onLog, `Opening ${input.url}`, logs)
-    await page.goto(input.url, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+    emit(onLog, `Opening ${targetUrl}`, logs)
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
 
     // Base fields
-    for (const field of input.fields) {
-      if (!field.value && !field.selector) continue
+    for (const field of fields) {
       if (!field.value) continue
       const locator = page.locator(field.selector).first()
       await locator.waitFor({ state: 'visible', timeout: 10_000 })
       await locator.fill(field.value)
-      emit(onLog, `Filled "${field.label}" (${field.selector})`, logs)
+      emit(
+        onLog,
+        isSensitiveField(field.label, field.selector)
+          ? `Filled "${field.label}" (${field.selector}) [value hidden]`
+          : `Filled "${field.label}" (${field.selector})`,
+        logs
+      )
       await humanDelay(onLog, logs, config.automation.defaultDelayMs)
     }
 
     // Model entries: click "Add Model", fill the fields, repeat
-    for (const entry of input.modelEntries) {
+    for (const entry of modelEntries) {
       if (input.addButtonSelector) {
         const addButton = page.locator(input.addButtonSelector).first()
         await addButton.waitFor({ state: 'visible', timeout: 10_000 })
@@ -86,7 +138,13 @@ export async function runFormAutomation(input: RunAutomationInput, onLog: LogFn)
         const locator = page.locator(field.selector).last()
         await locator.waitFor({ state: 'visible', timeout: 10_000 })
         await locator.fill(field.value)
-        emit(onLog, `  ↳ filled ${field.label} = "${field.value}"`, logs)
+        emit(
+          onLog,
+          isSensitiveField(field.label, field.selector)
+            ? `  ↳ filled ${field.label} [value hidden]`
+            : `  ↳ filled ${field.label} = "${field.value}"`,
+          logs
+        )
         await humanDelay(onLog, logs, Math.max(200, config.automation.defaultDelayMs / 2))
       }
     }

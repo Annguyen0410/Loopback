@@ -85,10 +85,9 @@ async function fetchWatcher(url: string, watcher: UrlWatcherConfig): Promise<{ s
 /**
  * Run one watcher check.
  *
- * `manual` runs (the "Test" button) never push a notification — they only
- * report what would happen, so testing a watcher can't spam your phone.
- * State (last hash / last keyword state / seen emails) is recorded either way,
- * exactly like a scheduled run would.
+ * `manual` runs (the "Test" button) never push a notification and never mutate
+ * the watcher's baseline state — they report what a real run would do without
+ * consuming a change before the next scheduled check.
  */
 export async function runWatcherOnce(
   watcher: UrlWatcherConfig,
@@ -115,7 +114,7 @@ export async function runWatcherOnce(
     const present = body.toLowerCase().includes(keyword.toLowerCase())
     const key = `watcher.kw.${watcher.id}`
     const previous = getState<boolean>(key)
-    setState(key, present)
+    if (!opts.manual) setState(key, present)
     const shouldNotify = present && !previous && wantsNotify
     if (shouldNotify && !opts.manual) {
       await pushNotification({
@@ -132,7 +131,7 @@ export async function runWatcherOnce(
   const hash = createHash('sha256').update(body).digest('hex')
   const key = `watcher.hash.${watcher.id}`
   const previous = getState<string>(key)
-  setState(key, hash)
+  if (!opts.manual) setState(key, hash)
   if (!previous) return { ...base, status: 'baseline', notify: false }
   if (previous === hash) return { ...base, status: 'unchanged', notify: false }
   if (wantsNotify && !opts.manual) {
@@ -192,12 +191,12 @@ function decodeBasicEntities(text: string): string {
 
 function parseAtomEntries(xml: string): AtomEntry[] {
   const entries: AtomEntry[] = []
-  const blocks = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? []
+  const blocks = xml.match(/<entry\b[^>]*>[\s\S]*?<\/entry>/g) ?? []
   for (const block of blocks) {
     const id = block.match(/<id>([\s\S]*?)<\/id>/)?.[1]?.trim()
     if (!id) continue
     const title = decodeBasicEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.trim() ?? 'New email')
-    const link = block.match(/<link[^>]*href="([^"]+)"/)?.[1] ?? ''
+    const link = block.match(/<link[^>]*href\s*=\s*(['"])([^'"]+)\1/)?.[2] ?? ''
     entries.push({ id, title, link })
   }
   return entries
@@ -213,7 +212,7 @@ async function checkGmailFeed(
   const seen = new Set(getState<string[]>(key) ?? [])
   const fresh = entries.filter((e) => !seen.has(e.id))
 
-  if (fresh.length > 0) {
+  if (opts.allowPush && fresh.length > 0) {
     // Keep recent ids for dedupe (feed only exposes ~20 newest entries).
     const merged = [...entries.map((e) => e.id), ...seen].slice(0, 500)
     setState(key, merged)
@@ -222,7 +221,7 @@ async function checkGmailFeed(
   // First run = baseline only, otherwise every backlog email would fire at once.
   const baseline = seen.size === 0
   if (baseline) {
-    return { status: 'gmail-baseline', entries: entries.length, newEntries: entries.length, notify: false }
+    return { status: 'gmail-baseline', entries: entries.length, newEntries: 0, notify: false }
   }
   if (fresh.length === 0) {
     return { status: 'gmail', entries: entries.length, newEntries: 0, notify: false }
@@ -358,7 +357,10 @@ function scheduleTask(def: TaskDef): void {
 
   const expression = def.cron()
   if (!cron.validate(expression)) {
-    log.error(`invalid cron "${expression}" for task ${def.id} — skipping`)
+    const message = `Invalid cron expression "${expression}" — task is not scheduled`
+    log.error(`${message} (${def.id})`)
+    /* Surface it on the task row instead of silently showing it as scheduled. */
+    statuses.set(def.id, { lastStatus: 'error', lastError: message })
     return
   }
 

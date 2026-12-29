@@ -23,7 +23,7 @@ function FieldRow({
       <input type="text" placeholder={t('automation.fieldLabel')} value={field.label} onChange={(e) => onChange({ label: e.target.value })} />
       <input type="text" placeholder={t('automation.fieldSelector')} value={field.selector} onChange={(e) => onChange({ selector: e.target.value })} />
       <input type="text" placeholder={t('automation.fieldValue')} value={field.value} onChange={(e) => onChange({ value: e.target.value })} />
-      <button className="btn btn-sm btn-danger" onClick={onRemove}>✕</button>
+      <button className="btn btn-sm btn-danger" aria-label={t('common.remove')} title={t('common.remove')} onClick={onRemove}>✕</button>
     </div>
   )
 }
@@ -74,7 +74,7 @@ export default function Automation() {
     url: url.trim(),
     fields: fields.filter((f) => f.value.trim().length > 0 && f.selector.trim().length > 0),
     modelEntries: models.map((entry) => ({
-      label: Object.values(entry)[0] ?? 'model',
+      label: (modelFields[0] ? entry[modelFields[0].label] : undefined) || 'model',
       fields: modelFields
         .filter((f) => f.selector.trim().length > 0)
         .map((f) => ({ ...f, value: entry[f.label] ?? '' }))
@@ -98,10 +98,35 @@ export default function Automation() {
     if (preset.automation) {
       const a = preset.automation
       setUrl(a.url)
-      if (a.fields.length > 0) setFields(a.fields.map((f) => ({ ...f })))
+      setFields(
+        a.fields.length > 0
+          ? a.fields.map((f) => ({ ...f }))
+          : DEFAULT_PROVIDER_TEMPLATE.fields.map((f) => ({ ...f, value: '' }))
+      )
       if (a.modelEntries.length > 0 && a.modelEntries[0].fields.length > 0) {
-        setModelFields(a.modelEntries[0].fields.map((f) => ({ label: f.label, selector: f.selector, value: '' })))
-        setModels(a.modelEntries.map((entry) => Object.fromEntries(entry.fields.map((f) => [f.label, f.value]))))
+        const seen = new Set<string>()
+        const modelFieldDefs = a.modelEntries[0].fields.map((f, index) => {
+          const base = f.label?.trim() || `model${index + 1}`
+          let label = base
+          let suffix = 2
+          while (seen.has(label)) label = `${base}-${suffix++}`
+          seen.add(label)
+          return { label, selector: f.selector, value: '' }
+        })
+        setModelFields(modelFieldDefs)
+        setModels(
+          a.modelEntries.map((entry) => {
+            const record: Record<string, string> = {}
+            for (const f of entry.fields) {
+              const def = modelFieldDefs.find((d) => d.label === f.label || d.label.startsWith(`${f.label}-`))
+              if (def) record[def.label] = f.value
+            }
+            return record
+          })
+        )
+      } else {
+        setModelFields(DEFAULT_PROVIDER_TEMPLATE.modelFields.map((f) => ({ ...f, value: '' })))
+        setModels([])
       }
       setAddButtonSelector(a.addButtonSelector ?? '')
       setSubmitSelector(a.submitSelector ?? '')
@@ -143,28 +168,31 @@ export default function Automation() {
     const input = buildAutomationInput()
     setLogs([])
     setRunning(true)
-    const res = await window.api.automation.run(input)
-    setRunning(false)
-    if (res.ok) {
-      // Reconcile with the authoritative log from the main process
-      // (streamed events may have been missed).
-      if (res.data) setLogs(res.data)
-      // "Add automatically into OpenCode" — write the preset's provider after a successful run.
-      if (alsoWriteOpencode && presetOpencode) {
-        const writeRes = await window.api.opencode.writeProvider(presetOpencode)
-        const written = writeRes.ok ? writeRes.data : undefined
-        if (written) {
-          setLogs((prev) => [
-            ...prev,
-            `✔ OpenCode: ${written.modelCount} models written to ${written.path}`
-          ])
-          setMessage(t('automation.writeOpencodeDone', { path: written.path }))
-        } else {
-          setError(writeRes.error ?? 'Unknown error')
+    try {
+      const res = await window.api.automation.run(input)
+      if (res.ok) {
+        // Reconcile with the authoritative log from the main process
+        // (streamed events may have been missed).
+        if (res.data) setLogs(res.data)
+        // "Add automatically into OpenCode" — write the preset's provider after a successful run.
+        if (alsoWriteOpencode && presetOpencode) {
+          const writeRes = await window.api.opencode.writeProvider(presetOpencode)
+          const written = writeRes.ok ? writeRes.data : undefined
+          if (written) {
+            setLogs((prev) => [
+              ...prev,
+              `✔ OpenCode: ${written.modelCount} models written to ${written.path}`
+            ])
+            setMessage(t('automation.writeOpencodeDone', { path: written.path }))
+          } else {
+            setError(writeRes.error ?? 'Unknown error')
+          }
         }
+      } else {
+        setError(res.error ?? 'Unknown error')
       }
-    } else {
-      setError(res.error ?? 'Unknown error')
+    } finally {
+      setRunning(false)
     }
   }
 
@@ -228,7 +256,14 @@ export default function Automation() {
                 onChange={(e) => updateModelValue(index, f.label, e.target.value)}
               />
             ))}
-            <button className="btn btn-sm btn-danger" onClick={() => setModels((list) => list.filter((_, i) => i !== index))}>✕</button>
+            <button
+              className="btn btn-sm btn-danger"
+              aria-label={t('common.remove')}
+              title={t('common.remove')}
+              onClick={() => setModels((list) => list.filter((_, i) => i !== index))}
+            >
+              ✕
+            </button>
           </div>
         ))}
         {models.length === 0 && <p className="muted small-hint">{t('automation.noModels')}</p>}

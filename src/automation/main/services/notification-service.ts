@@ -80,6 +80,7 @@ export async function pushNotification(input: {
       title: item.title,
       body: item.body,
       priority: item.priority,
+      silent: !config.notifications.sound,
       silentIfFocused: true,
       ...(item.actionUrl && item.actionUrl.startsWith('#') ? { route: item.actionUrl } : {})
     })
@@ -102,9 +103,11 @@ export async function pushNotification(input: {
 }
 
 export function listNotifications(limit = 100): NotificationItem[] {
+  const safe =
+    typeof limit === 'number' && Number.isFinite(limit) ? Math.min(500, Math.max(1, Math.trunc(limit))) : 100
   const rows = getDb()
     .prepare('SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?')
-    .all(limit) as Parameters<typeof rowToItem>[0][]
+    .all(safe) as Parameters<typeof rowToItem>[0][]
   return rows.map(rowToItem)
 }
 

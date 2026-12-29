@@ -186,15 +186,35 @@ function broadcast(): void {
 }
 
 function validateConfig(config: AutoClickerConfig): void {
+  if (!config || typeof config !== 'object') throw new Error('Invalid clicker configuration')
   const method = config.method ?? 'virtual'
+  if (method !== 'virtual' && method !== 'system') throw new Error(`Unsupported click method: ${String(method)}`)
+  if (!['pick', 'cursor', 'fixed', 'route'].includes(config.mode)) {
+    throw new Error(`Unsupported click mode: ${String(config.mode)}`)
+  }
+  if (!['left', 'right', 'middle'].includes(config.button)) {
+    throw new Error(`Unsupported mouse button: ${String(config.button)}`)
+  }
   if (!Number.isFinite(config.intervalMs) || config.intervalMs < 1) {
     throw new Error('Interval must be at least 1 ms')
   }
-  if (config.clicksPerTick < 1 || config.clicksPerTick > 50) {
-    throw new Error('Clicks per interval must be between 1 and 50')
+  if (!Number.isInteger(config.clicksPerTick) || config.clicksPerTick < 1 || config.clicksPerTick > 50) {
+    throw new Error('Clicks per interval must be a whole number between 1 and 50')
   }
-  if (method === 'system' && config.mode === 'fixed' && (config.x === undefined || config.y === undefined)) {
+  if (!Number.isFinite(config.jitterMs) || config.jitterMs < 0) {
+    throw new Error('Jitter must be 0 or more milliseconds')
+  }
+  if (!Number.isFinite(config.repeatCount) || config.repeatCount < 0) {
+    throw new Error('Repeat count must be 0 (unlimited) or a positive number')
+  }
+  if (!Number.isFinite(config.stopAfterMs) || config.stopAfterMs < 0) {
+    throw new Error('Stop after must be 0 (off) or a positive duration')
+  }
+  if (config.mode === 'fixed' && !(Number.isFinite(config.x) && Number.isFinite(config.y))) {
     throw new Error('Fixed position requires X and Y coordinates')
+  }
+  if (config.mode === 'route' && config.routePoints?.some((point) => !Number.isFinite(point.x) || !Number.isFinite(point.y))) {
+    throw new Error('Route contains an invalid point — record the route again')
   }
   if (method === 'virtual' && config.mode === 'cursor') {
     throw new Error('Virtual cursor needs a target — use Pick, Fixed, or Route (it cannot follow a free-moving mouse)')
@@ -334,6 +354,9 @@ function scheduleNext(): void {
     const jitter = cfg.jitterMs > 0 ? Math.floor(Math.random() * cfg.jitterMs) : 0
     clickTimer = setTimeout(tick, cfg.intervalMs + jitter)
   } else {
+    /* Turbo uses a repeating interval; tick() calls scheduleNext() again on
+       every fire, so without this guard every tick would leak another timer. */
+    if (intervalTimer) return
     intervalTimer = setInterval(tick, Math.max(1, cfg.intervalMs))
   }
 }
@@ -461,7 +484,16 @@ function finishRouteRecording(): void {
   pendingPickConfig = null
   routeTempPoints = null
   log.info(`route recorded: ${points.length} points`)
-  setTimeout(() => { if (phase !== 'picking') return; beginClicking(config2); broadcast() }, 400)
+  setTimeout(() => {
+    if (phase !== 'picking') return
+    try {
+      beginClicking(config2)
+      broadcast()
+    } catch (err) {
+      log.error(`could not start after route recording: ${err instanceof Error ? err.message : String(err)}`)
+      cancelPick()
+    }
+  }, 400)
 }
 
 function startRoutePick(config: AutoClickerConfig): void {
@@ -506,6 +538,7 @@ export function startClicker(config: AutoClickerConfig): AutoClickerStatus {
 }
 
 export function stopClicker(): AutoClickerStatus {
+  const wasPicking = phase === 'picking'
   if (pickTimer) { clearInterval(pickTimer); pickTimer = null }
   clearClickTimers()
   if (phase !== 'idle') {
@@ -515,6 +548,10 @@ export function stopClicker(): AutoClickerStatus {
     sessionTargets = []
     yielding = false
     hideGhost()
+    if (wasPicking) {
+      const win = primaryWindow()
+      if (win && win.isMinimized()) { win.restore(); win.focus() }
+    }
     log.info(`auto clicker stopped after ${clicks} clicks`)
   }
   return getStatus()
@@ -567,10 +604,12 @@ export function setClickerHotkey(key: string): { hotkey: string } {
   if (!HOTKEYS.includes(key as ClickerHotkey)) {
     throw new Error(`Unsupported hotkey: ${key}. Allowed: ${HOTKEYS.join(', ')}`)
   }
-  if (registeredHotkey) unregisterHotkey('auto-clicker')
+  const previous = registeredHotkey
+  if (previous) unregisterHotkey('auto-clicker')
   const ok = registerHotkey('auto-clicker', key, () => toggleClicker())
   if (!ok) {
-    if (registeredHotkey) registerHotkey('auto-clicker', registeredHotkey, () => toggleClicker())
+    const restored = previous ? registerHotkey('auto-clicker', previous, () => toggleClicker()) : false
+    registeredHotkey = restored ? previous : null
     throw new Error(`${key} is already used by another application`)
   }
   registeredHotkey = key
@@ -605,6 +644,7 @@ const ES_DISPLAY_REQUIRED = 0x00000002
 let antiIdle = false
 let antiIdleTimer: NodeJS.Timeout | null = null
 let antiIdleTick = 0
+let antiIdleUsesExecState = false
 
 export function startAntiIdle(): { enabled: boolean } {
   if (antiIdle) return { enabled: true }
@@ -614,11 +654,11 @@ export function startAntiIdle(): { enabled: boolean } {
     const koffi = require('koffi') as { load: (p: string) => { func: (proto: string) => KoffiFunc } }
     const kernel32 = koffi.load('kernel32.dll')
     const set = kernel32.func('uint32_t __stdcall SetThreadExecutionState(uint32_t esFlags)') as (f: number) => number
-    set(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
-    usedExecState = true
+    usedExecState = set(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) !== 0
   } catch {
     // fall back to jiggle
   }
+  antiIdleUsesExecState = usedExecState
   if (!usedExecState) {
     const u32 = loadUser32()
     antiIdleTimer = setInterval(() => {
@@ -638,12 +678,15 @@ export function stopAntiIdle(): { enabled: boolean } {
   if (!antiIdle) return { enabled: false }
   antiIdle = false
   if (antiIdleTimer) { clearInterval(antiIdleTimer); antiIdleTimer = null }
-  try {
-    const koffi = require('koffi') as { load: (p: string) => { func: (proto: string) => KoffiFunc } }
-    const kernel32 = koffi.load('kernel32.dll')
-    const set = kernel32.func('uint32_t __stdcall SetThreadExecutionState(uint32_t esFlags)') as (f: number) => number
-    set(ES_CONTINUOUS)
-  } catch { /* ignore */ }
+  if (antiIdleUsesExecState) {
+    try {
+      const koffi = require('koffi') as { load: (p: string) => { func: (proto: string) => KoffiFunc } }
+      const kernel32 = koffi.load('kernel32.dll')
+      const set = kernel32.func('uint32_t __stdcall SetThreadExecutionState(uint32_t esFlags)') as (f: number) => number
+      set(ES_CONTINUOUS)
+    } catch { /* ignore */ }
+    antiIdleUsesExecState = false
+  }
   broadcast()
   return { enabled: false }
 }
