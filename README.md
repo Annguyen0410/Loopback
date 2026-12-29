@@ -100,7 +100,7 @@ The renderer can only read status, request a check, install an already verified 
 Silent manual upgrade from PowerShell:
 
 ```powershell
-Start-Process ".\Loopback-Setup-1.11.0.exe" -ArgumentList "/S" -Wait
+Start-Process ".\Loopback-Setup-1.11.1.exe" -ArgumentList "/S" -Wait
 ```
 
 Check the installed version:
