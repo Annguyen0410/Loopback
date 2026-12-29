@@ -7,6 +7,7 @@ import { state, settings } from "./state.js";
 import { uid } from "./utils.js";
 import { toast } from "./toast.js";
 import { applyTheme, initTheme, initSettingsPanel, initPipSize, initFloatingSettings } from "./settings.js";
+import { initUpdater } from "./updater.js";
 import { initEmoji } from "./emoji.js";
 import {
   render, addMessage, clearAllMessages, bindMessageHooks,
@@ -502,6 +503,7 @@ onReady(async () => {
   initTheme(() => { refreshChatDom(false); });
   initEmoji();
   initSettingsPanel({ onClearAll: clearAllMessages });
+  initUpdater();
   initPipSize();
   initFloatingSettings();
   document.body.classList.toggle("pip-xs", (Number(settings.pipScale) || 1) < 1);

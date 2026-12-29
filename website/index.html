@@ -22,10 +22,10 @@
 <meta name="twitter:image" content="__SITE_URL__/assets/og.jpg">
 <link rel="canonical" href="__SITE_URL__/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'sha256-BcdRxcvTYtJxTsMuEJe+hLjkazbm9M/7xGrbWKYd29E='; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'sha256-QNDoU0CWnMPPQDshpd/ABMviYPLDJulx5F3gdOMshG8='; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="main.js"></script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Loopback","applicationCategory":"ProductivityApplication","applicationSubCategory":"Notes and messaging","operatingSystem":"Windows 10, Windows 11","softwareVersion":"1.10.0","license":"https://opensource.org/license/mit","isAccessibleForFree":true,"codeRepository":"https://github.com/Annguyen0410/Loopback","description":"A private desktop chat with yourself: local-first notes, file attachments, voice messages, screenshots, screen recordings, a floating always-on-top bar, and optional world-monitor and automation workspaces.","featureList":["Chat with yourself","Local-first JSON storage","File attachments","Voice messages","16 chat themes","Floating always-on-top bar","Screenshots with a review card","Screen recording with camera","Media library","World Monitor workspace","TaskOrbit automation workspace","Installable phone-control PWA"]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Loopback","applicationCategory":"ProductivityApplication","applicationSubCategory":"Notes and messaging","operatingSystem":"Windows 10, Windows 11","softwareVersion":"1.11.0","license":"https://opensource.org/license/mit","isAccessibleForFree":true,"codeRepository":"https://github.com/Annguyen0410/Loopback","description":"A private desktop chat with yourself: local-first notes, file attachments, voice messages, screenshots, screen recordings, a floating always-on-top bar, and optional world-monitor and automation workspaces.","featureList":["Chat with yourself","Local-first JSON storage","File attachments","Voice messages","16 chat themes","Floating always-on-top bar","Screenshots with a review card","Screen recording with camera","Media library","World Monitor workspace","TaskOrbit automation workspace","Installable phone-control PWA","Automatic updates with checksum verification"]}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -76,7 +76,7 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow">Loopback 1.10.0 · Windows 10 &amp; 11 · MIT</p>
+        <p class="eyebrow">Loopback 1.11.0 · Windows 10 &amp; 11 · MIT</p>
         <h1 id="hero-title">Everything you say to yourself <em>comes back.</em></h1>
         <p class="lede">
           A desktop room with one occupant. Write a note, drop a file, record a thought out loud,
@@ -363,7 +363,8 @@
           <li>Writes your messages, chats, settings and captures to your Windows profile.</li>
           <li>Copies attachments into its own folder so a moved original does not break a note.</li>
           <li>Keeps a verified backup before the first schema migration, and never deletes it.</li>
-          <li>Runs entirely offline for chat, search, themes, capture and the media library.</li>
+          <li>Runs chat, search, themes, capture and the media library locally without an account.</li>
+          <li>Checks GitHub Releases for a newer version and downloads the installer with a SHA-256 check when one exists.</li>
           <li>Contacts public data sources only while the World Monitor window is open, and stops when it closes.</li>
         </ul>
       </div>
@@ -372,7 +373,7 @@
         <ul class="plain-list crossed">
           <li>No Loopback account, sign-in or profile.</li>
           <li>No Loopback-hosted message synchronization.</li>
-          <li>No telemetry, analytics or update check in the chat.</li>
+          <li>No telemetry, analytics or tracking.</li>
           <li>No encryption of the chat store, the attachments or the captures.</li>
           <li>No claim that a local file is private from anyone who can use your Windows account.</li>
         </ul>
@@ -388,10 +389,11 @@
       </p>
     </div>
     <div class="privacy-notes">
-      <p><strong>The one network feature.</strong> World Monitor fetches public feeds; the proxy
+      <p><strong>Network features.</strong> World Monitor fetches public feeds; the proxy
         allows HTTPS to an exact hostname list, rejects credentials in URLs, follows redirects only
-        to other allowed hosts, enforces a deadline, a body cap and concurrency limit. None of your
-        content is sent.</p>
+        to other allowed hosts, enforces a deadline, a body cap and concurrency limit. The installed
+        Windows app also checks GitHub Releases for a newer version and downloads the installer over
+        HTTPS with a SHA-256 check. None of your content is sent.</p>
       <p><strong>One exclusion worth naming.</strong> Live aircraft are paused: OpenSky's terms
         require a licence for this kind of use, so the layer says it is paused instead of fabricating
         traffic.</p>
@@ -446,7 +448,7 @@
         </details>
         <details name="faq">
           <summary>Does anything leave my machine?</summary>
-          <p>The chat does not: no account, telemetry, update check or sync. The World Monitor fetches public feeds while its window is open. The automation workspace can use the network only for features you configure, such as providers, posting or the phone panel.</p>
+          <p>Your chat content does not: no account, telemetry, tracking or sync. The updater asks GitHub Releases for the latest version and downloads the installer when one is newer; no chat data is sent. The World Monitor fetches public feeds while its window is open. The automation workspace can use the network only for features you configure, such as providers, posting or the phone panel.</p>
         </details>
         <details name="faq">
           <summary>What kind of files can I attach?</summary>
@@ -458,7 +460,7 @@
         </details>
         <details name="faq">
           <summary>How do I install or update it?</summary>
-          <p>Build the installer from the repository with <code>npm install</code> and <code>npm run build</code>, then run the NSIS setup produced in <code>dist\</code>. Updating is the same installer; it replaces the installed copy in place and your data folder is untouched.</p>
+          <p>Download the latest installer, or build it from the repository with <code>npm install</code> and <code>npm run build</code> and run the NSIS setup produced in <code>dist\</code>. From version 1.11.0 the installed Windows app also updates itself automatically: it checks GitHub Releases, verifies the installer's SHA-256, replaces the old copy in place and restarts. Settings and the tray menu also have a <strong>Check for updates</strong> action. Your data folder is untouched in every case.</p>
         </details>
         <details name="faq">
           <summary>How do I open the World Monitor?</summary>
@@ -484,13 +486,13 @@
     <div class="download-grid">
       <div class="download-card">
         <p class="download-kicker">Windows 10 &amp; 11 · NSIS installer</p>
-        <h3>Download Loopback 1.10.0</h3>
+        <h3>Download Loopback 1.11.0</h3>
         <p>The setup executable from the latest release. It installs per user with Start-menu and
           desktop shortcuts, and updates an existing copy in place — your notes live outside the
           install folder, so reinstalling never touches them.</p>
-        <pre class="code"><code>Loopback-Setup-1.10.0.exe   · 102 MB</code></pre>
+        <pre class="code"><code>Loopback-Setup-1.11.0.exe   · 102 MB</code></pre>
         <div class="download-actions">
-          <a class="btn" href="https://github.com/Annguyen0410/Loopback/releases/download/desktop-v1.10.0/Loopback-Setup-1.10.0.exe" target="_blank" rel="noopener noreferrer">Download the installer <span aria-hidden="true">↗</span></a>
+          <a class="btn" href="https://github.com/Annguyen0410/Loopback/releases/download/desktop-v1.11.0/Loopback-Setup-1.11.0.exe" target="_blank" rel="noopener noreferrer">Download the installer <span aria-hidden="true">↗</span></a>
           <a class="btn btn-ghost" href="https://github.com/Annguyen0410/Loopback/releases" target="_blank" rel="noopener noreferrer">All releases <span aria-hidden="true">↗</span></a>
         </div>
         <p class="fineprint">
@@ -529,7 +531,7 @@ npm run test:e2e</code></pre>
       </svg>
       <div>
         <p class="foot-name">Loopback</p>
-        <p class="foot-note">A private chat with yourself. Version 1.10.0.</p>
+        <p class="foot-note">A private chat with yourself. Version 1.11.0.</p>
       </div>
     </div>
     <nav class="foot-nav" aria-label="Footer">

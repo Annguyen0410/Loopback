@@ -1,4 +1,4 @@
-﻿const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("api", {
   /* Store */
@@ -60,6 +60,14 @@ contextBridge.exposeInMainWorld("api", {
   tuckIntoBar: () => ipcRenderer.send("app:tuckIntoBar"),
   /* "Start with Windows" — resolves to the state the OS reports. */
   setStartAtLogin: on => ipcRenderer.invoke("app:startAtLogin", !!on),
+  /* Automatic updates (main process checks, verifies and installs). */
+  updater: {
+    status: () => ipcRenderer.invoke("app:updateStatus"),
+    check: opts => ipcRenderer.invoke("app:checkUpdate", opts || {}),
+    install: () => ipcRenderer.invoke("app:installUpdate"),
+    postpone: () => ipcRenderer.invoke("app:postponeUpdate"),
+    onStatus: cb => ipcRenderer.on("app:update", (e, s) => cb(s))
+  },
   pip: {
     expand: () => ipcRenderer.send("pip:expand"),
     collapse: () => ipcRenderer.send("pip:collapse"),

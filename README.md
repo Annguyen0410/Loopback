@@ -23,7 +23,7 @@
 
 ## Overview
 
-Loopback is a local-first Windows desktop app for your private notes and captures. It has **no account, no sync server, no telemetry and no cloud dependency**: every message, attachment, voice note and capture stays in `%APPDATA%\messenger-self-chat`.
+Loopback is a local-first Windows desktop app for your private notes and captures. It has **no account, no sync server, no telemetry and no cloud dependency**: every message, attachment, voice note and capture stays in `%APPDATA%\messenger-self-chat`. The installed Windows build keeps itself current by checking GitHub Releases, verifying the installer’s SHA-256 checksum and replacing the old version in place.
 
 It also bundles two optional workspaces in the same app:
 
@@ -75,6 +75,7 @@ Loopback is MIT-licensed and built by [An Nguyen (@Annguyen0410)](https://github
 - `contextIsolation: true`, `nodeIntegration: false`, per-window permissions, and a role-scoped IPC policy for every channel.
 - Safe external links: HTTPS only, no embedded credentials, private/local hosts rejected, opened in the system browser.
 - Single-instance app with a tray menu for open chat, bubble visibility, start with Windows, keep running in background and quit.
+- **Automatic updates** — checks the latest GitHub release on launch and every 6 hours, shows download progress in the chat window, verifies the installer’s SHA-256, then silently replaces the old version in place and restarts. **Check for updates** is also in Settings and the tray menu. Failed attempts cool down and stop after three tries, and a release is never offered again once the new version is running.
 
 ## Download & install
 
@@ -85,10 +86,21 @@ Loopback is MIT-licensed and built by [An Nguyen (@Annguyen0410)](https://github
 - Your data lives in `%APPDATA%\messenger-self-chat` and is **never touched** by install, upgrade or uninstall.
 - Builds are **unsigned**. Windows SmartScreen may show “Unknown publisher” — choose **More info → Run anyway** after verifying the SHA-256 published with the release.
 
-Silent upgrade from PowerShell:
+### Automatic updates
+
+Loopback 1.11.0 and newer keeps the installed Windows app up to date by itself:
+
+1. On launch (after a short delay) and every 6 hours, the main process asks the GitHub Releases API for the latest `desktop-v*` release. Only the app version is compared — no chat content, files or identifiers are sent.
+2. When the release is newer, the installer is downloaded over HTTPS from GitHub into `%APPDATA%\messenger-self-chat\updates`, streamed to a `.part` file, and checked against the SHA-256 digest published by GitHub. A mismatch, wrong size or non-GitHub redirect aborts the update and deletes the partial file.
+3. When verified, a small banner shows a 10-second countdown. At the end (or on **Install & restart**) Loopback closes, a hidden PowerShell helper waits for the app to exit, runs the NSIS installer silently (`/S`), which upgrades the old installation in place, removes the staged installer and the old NSIS installer cache, then relaunches the new version. **Later** postpones the restart for 2 hours.
+4. Once the new version is running, its version is no longer older than the release, so the prompt does not come back. If an installer attempt fails and the old version returns, the failure is recorded in `updates\state.json`: automatic retries cool down for 30 minutes and stop after three attempts; **Settings → Updates → Check for updates** (or the tray menu) always retries manually.
+
+The renderer can only read status, request a check, install an already verified update, or postpone it; it cannot choose a URL, file path or command. Automatic updates are disabled when running from source, in packaged smoke tests, for the portable wrapper, or with `LOOPBACK_DISABLE_AUTO_UPDATE=1`.
+
+Silent manual upgrade from PowerShell:
 
 ```powershell
-Start-Process ".\Loopback-Setup-1.10.0.exe" -ArgumentList "/S" -Wait
+Start-Process ".\Loopback-Setup-1.11.0.exe" -ArgumentList "/S" -Wait
 ```
 
 Check the installed version:
@@ -116,7 +128,7 @@ TaskOrbit includes a self-contained phone control page served over your local ne
 - Open today’s LeetCode challenge, send a test alert, and send a message or notification to the PC.
 - Read recent notifications.
 
-**Android/PWA improvements in this release**
+**Phone/PWA capabilities**
 
 - **Access key is remembered on the device** after the first QR/link open, so opening the Home Screen app no longer lands on an empty “no key” screen.
 - **Manual access-key form** if the key was rotated or the link is lost — paste the key from Settings → Phone Control.
@@ -159,7 +171,7 @@ The hidden World Monitor is a full-screen data workspace bundled in Loopback. It
 - **Honest feed health** — LIVE / STALE / OFFLINE / CACHED per feed; failed feeds are never displayed as “no events”. Cached headlines appear labelled CACHED before the network answers.
 - **No invented data** — missing coordinates stay off the map, paused layers say they are paused, and static datasets carry their date and label.
 
-**Network behaviour:** the chat itself never touches the network. World Monitor requests public key-less feeds only while its window is open; requests go through an exact-host allowlist proxy in the main process with HTTPS-only, 12 s timeout, 8 MB cap, concurrency limits and `429`/`5xx` backoff. Nothing from your chat, files or settings is sent to any feed.
+**Network behaviour:** chat content never leaves your PC. The updater contacts GitHub Releases to compare versions and downloads the installer from GitHub when an update exists. World Monitor requests public key-less feeds only while its window is open; requests go through an exact-host allowlist proxy in the main process with HTTPS-only, 12 s timeout, 8 MB cap, concurrency limits and `429`/`5xx` backoff. Nothing from your chat, files or settings is sent to any feed or to the update server.
 
 ## Privacy & data
 
@@ -177,10 +189,12 @@ All personal data stays on your PC:
 ├── files\               # attachments
 ├── voice\               # voice messages
 ├── captures\            # screenshots and recordings
+├── updates\             # updater state/log; staged installers exist only during an update
 └── automation\          # TaskOrbit database, vault, logs, browser profiles, drafts
 ```
 
 - **No account, no cloud, no sync, no analytics.**
+- The updater contacts `api.github.com` only to read the latest release version and, when newer, downloads the installer from `github.com` over HTTPS. It sends no chat data, files or identifiers.
 - The chat, attachments, captures and TaskOrbit data are written only to this folder.
 - Writes to critical files (`messages.json`, `settings.json`, `pip.json`, vault backups, exports) are atomic and keep recoverable backups.
 - The folder keeps the legacy name `messenger-self-chat` on purpose: it follows `package.json` `name`, so renaming it would make existing data appear lost.
@@ -195,6 +209,7 @@ All personal data stays on your PC:
 - **TaskOrbit vault** — secrets encrypted with AES-256-GCM; the master key is protected with the OS keystore (DPAPI on Windows) when available, with explicit fallback/error handling. Exports are encrypted with scrypt + AES-256-GCM and validated on import.
 - **Phone-control server** — binds to the LAN address only, requires a bearer token for every API call, uses timing-safe token comparison, per-IP rate limiting, request body limits, and no CORS wildcard. Enable it only on a trusted Wi-Fi network.
 - **Automation inputs** — configuration patches, presets, credentials, file paths and automation form inputs are validated; sensitive form values are redacted from logs.
+- **Automatic updater** — HTTPS GitHub hosts only, exact `Loopback-Setup-<version>.exe` asset name, required SHA-256 digest from the GitHub release, size cap and `.part` staging. The renderer’s update IPC is limited to status/check/install/postpone; it cannot supply URLs, paths or commands. The helper runs PowerShell with a generated script from the app’s own update folder, installs silently in place, cleans old installers and restarts the app.
 - **No unsafe content in the product site** — the static website has no analytics, no cookies, a strict CSP and no third-party runtime requests.
 
 ## Build from source
@@ -227,7 +242,7 @@ Outputs in `dist/`:
 | --- | --- |
 | `Loopback-Setup-<version>.exe` | NSIS installer for Windows x64 (per-user, shortcuts included) |
 | `Loopback-Setup-<version>.exe.blockmap` | Differential update metadata |
-| `latest.yml` | Release metadata for electron-builder auto-update format |
+| `latest.yml` | Release metadata (electron-builder format) |
 
 `dist/win-unpacked/` is only needed for debugging and can be removed after inspecting the build. The floating bar/PiP path is tested against the installed NSIS build; the repo intentionally does not ship the old self-extracting portable wrapper that unpacked into `%TEMP%` and could overwrite a running copy.
 
@@ -252,7 +267,7 @@ npm run test:e2e          # real-window suites on throwaway profiles (needs a de
 
 | Command | Scope |
 | --- | --- |
-| `npm test` | Pure Node unit suites (`node --test`, no display, no network): store and migrations, atomic writes, IPC/security policy, monitor proxy/scheduler, event models, lunar model, text search, reminders, geometry, packaging guardrails. |
+| `npm test` | Pure Node unit suites (`node --test`, no display, no network): store and migrations, atomic writes, IPC/security policy, monitor proxy/scheduler, updater version/checksum/retry logic, event models, lunar model, text search, reminders, geometry, packaging guardrails. |
 | `npm run typecheck:automation` | TypeScript contract for the TaskOrbit main/preload/renderer/shared layers. |
 | `npm run build:automation` | Vite renderer + esbuild main bundle + generated `automation.html`. |
 | `npm run test:e2e` | Real Electron-window suites on isolated profiles (`npm run test:e2e -- --list` lists them). |
@@ -270,7 +285,7 @@ The unit suite and automation typecheck run in CI on every push to `main`; real-
 | `preload.js` | Narrow `contextBridge` for chat windows |
 | `index.html`, `styles.css` | Chat UI markup and 16 themes / animations / markdown / PiP styles |
 | `src/renderer/` | Chat renderer modules: state, messages, search, composer, voice, whiteboard, capture, gallery, markdown, emoji |
-| `src/main/` | Main-process feature modules: store, capture, monitor scheduler/proxy, automation host, IPC policy, text selection |
+| `src/main/` | Main-process feature modules: store, capture, monitor scheduler/proxy, automation host, IPC policy, text selection, automatic updater |
 | `src/shared/` | Pure helpers shared by renderer and Node tests |
 | `src/monitor/` | World Monitor page models and feed modules (events, weather, markets, cyber, launches, watch rules, lunar) |
 | `src/automation/main/` | TaskOrbit main process: services, IPC, SQLite-backed config/vault, browser automation, remote control server |
@@ -292,7 +307,9 @@ The unit suite and automation typecheck run in CI on every push to `main`; real-
 
 **Does upgrading lose my notes?** No. The app data folder is `%APPDATA%\messenger-self-chat`, outside the installation directory. The installer upgrades the app in place and leaves your data untouched.
 
-**Does the chat use the internet?** No. Only World Monitor contacts public feeds while its window is open, and the phone-control server listens on your LAN only when you enable it.
+**How do automatic updates work?** The installed Windows build checks the latest GitHub release shortly after launch and every 6 hours, downloads the installer when a newer version exists, verifies its SHA-256 and restarts into the new version automatically. You can also trigger it from **Settings → Updates → Check for updates** or the tray menu. The update banner never returns for a release once that version is installed; if an install fails, the app records the failure, cools down and stops automatic retries after three attempts while keeping manual retry available.
+
+**Does the app use the internet?** Chat content never leaves your PC. The updater contacts GitHub Releases for version metadata and downloads the installer when a new version is available; no chat data is sent. World Monitor contacts public feeds only while its window is open, and the phone-control server listens on your LAN only when you enable it. The TaskOrbit workspace uses the network only for features you configure.
 
 **Where is the Android app?** The Android experience is the installable TaskOrbit Control PWA served by the desktop app (see [Phone control on Android](#phone-control-on-android-pwa)). There is no separate native Android project in this repository.
 

@@ -1,6 +1,6 @@
 # Architecture
 
-This is the working map for Loopback 1.9.10. The goal is one desktop app with
+This is the working map for Loopback 1.11.0. The goal is one desktop app with
 clear ownership: chat, capture, monitor and the integrated TaskOrbit workspace
 share one tray, one installer and one user-data root, but do not reach into each
 other's storage or windows.
@@ -13,6 +13,7 @@ main.js                         Electron lifecycle, windows, IPC registration
 ├── src/main/                  main-process policy and persistence
 │   ├── security.js            URL validation / internal-page rules
 │   ├── ipc-policy.js          role → channel / permission matrix
+│   ├── updater.js             GitHub release check, verified download, NSIS handoff
 │   ├── atomic-write.js        crash-safe file replacement
 │   ├── store.js               one chat-document owner + revision guard
 │   ├── store-migrations.js    verified first-run backup
@@ -68,6 +69,7 @@ the IPC boundary through `src/automation/shared/ipc-channels.ts`.
 | --- | --- | --- |
 | chats / attachments / voice / captures | `%APPDATA%\messenger-self-chat` | chat main process |
 | settings / PiP state | same root, `settings.json` / `pip.json` | chat main process |
+| update state, staged installers, update log | `%APPDATA%\messenger-self-chat\updates` | updater module |
 | TaskOrbit vault, logs, browser profiles | `%APPDATA%\messenger-self-chat\automation` | automation module |
 | old TaskOrbit archive | `.backup/TaskOrbit-*` (local only) | not runtime; never packaged |
 
@@ -87,6 +89,26 @@ is reserved for the automation role.
 The legacy TaskOrbit source tree is not kept in the project root. Active code is
 under `src/automation`, with the runtime bundles generated at the paths above.
 
+## Automatic updates
+
+`src/main/updater.js` owns the whole update path in the installed Windows
+build. It asks the GitHub Releases API for the latest release, compares the
+version with `app.getVersion()` using strict semver triples, requires the exact
+`Loopback-Setup-<version>.exe` asset with a SHA-256 digest, streams the
+download to `updates/`, and verifies size and checksum before it becomes
+installable. The renderer only sees status through `app:updateStatus` and
+`app:update`; its only actions are check, install and postpone, all validated
+by the role table in `ipc-policy.js`.
+
+Installation is handed to a generated PowerShell helper: it waits for all
+Loopback processes to exit, runs the NSIS installer with `/S` (in-place upgrade,
+so the old version is replaced rather than installed side by side), removes
+staged installers and the old installer cache, and relaunches the app. Since a
+new version compares itself against the same release and no longer looks
+older, the update prompt cannot come back after a successful update. Failed
+attempts are stored in `updates/state.json`, retried after a cooldown, capped
+at three automatic attempts, and can always be retried manually.
+
 ## Website
 
 `website/` is the public product site: static HTML/CSS/ES modules with no
@@ -99,7 +121,7 @@ website change, and the website cannot affect `npm start` or `npm run build`.
 
 ## Tests
 
-- `npm test` — pure Node tests. No display, no network, no user profile.
+- `npm test` — pure Node tests (including updater version/checksum/retry logic). No display, no network, no user profile.
 - `npm run typecheck:automation` — TypeScript contract check.
 - `npm run test:e2e` — Electron suites, each with a throwaway profile. The
   runner is `scripts/run-e2e.mjs`; logs are under `.test-runs/`.

@@ -55,6 +55,10 @@ const ROLE_CHANNELS = {
   'app:openMessenger': CHAT,
   'app:startAtLogin': CHAT,
   'app:tuckIntoBar': CHAT,
+  'app:updateStatus': CHAT,
+  'app:checkUpdate': CHAT,
+  'app:installUpdate': CHAT,
+  'app:postponeUpdate': CHAT,
 
   /* Text selection mode (the floating bar's 7th button) — the chat windows may
      switch it on and read its state; the world outside is read by main itself. */

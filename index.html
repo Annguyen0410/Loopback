@@ -428,6 +428,16 @@
           <div class="settings-hint">Saves new screenshots as JPEG (about 70% smaller on disk — screenshots carry no transparency). Turn off to keep lossless PNG. Existing captures are never re-encoded.</div>
         </div>
         <div class="settings-group">
+          <label class="settings-label">Updates</label>
+          <div class="settings-row update-settings-row">
+            <span id="updateSettingsStatus">Version —</span>
+          </div>
+          <div class="settings-row btns">
+            <button class="btn-secondary" id="btnCheckUpdate">Check for updates</button>
+          </div>
+          <div class="settings-hint">Loopback checks for a new release in the background, downloads it from GitHub, verifies its SHA-256 checksum, then replaces the old version in place and restarts automatically.</div>
+        </div>
+        <div class="settings-group">
           <label class="settings-label">Data</label>
           <div class="settings-row btns">
             <button class="btn-secondary" id="btnExport">Export backup</button>
@@ -553,6 +563,23 @@
     <div class="canvas-container"><canvas id="canvasBoard"></canvas></div>
     <div class="canvas-footer">
       <span>Strokes: <strong id="strokeCount">0</strong></span>
+    </div>
+  </div>
+
+  <div class="update-banner" id="updateBanner" role="status" aria-live="polite" hidden>
+    <div class="update-banner-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+    </div>
+    <div class="update-banner-body">
+      <div class="update-banner-title" id="updateTitle">Update available</div>
+      <div class="update-banner-text" id="updateText"></div>
+      <div class="update-banner-progress" id="updateProgress" hidden>
+        <div class="update-banner-bar" id="updateBar"></div>
+      </div>
+    </div>
+    <div class="update-banner-actions">
+      <button type="button" class="btn-primary" id="updatePrimary">Update now</button>
+      <button type="button" class="btn-secondary" id="updateLater">Later</button>
     </div>
   </div>
 

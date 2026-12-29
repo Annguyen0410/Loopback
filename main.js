@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, ipcMain, dialog, shell, protocol, Notification, nativeTheme, net, nativeImage, session, screen, globalShortcut, desktopCapturer, powerSaveBlocker, powerMonitor, Tray, Menu, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, Notification, nativeTheme, net, nativeImage, session, screen, globalShortcut, desktopCapturer, powerSaveBlocker, powerMonitor, Tray, Menu, clipboard } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -19,6 +19,8 @@ const pipGeometry = require("./src/main/pip-geometry.js");
 const textsel = require("./src/main/textsel.js");
 /* The automation module's only door into the host: lifecycle, its window, notifications, hotkeys. */
 const automationHost = require("./src/main/automation-host.js");
+/* Automatic updates for the installed Windows build (GitHub release + NSIS in-place upgrade). */
+const autoUpdaterModule = require("./src/main/updater.js");
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "local-file", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }
@@ -74,6 +76,7 @@ let monitorWin = null;
 let pipWin = null;
 let camWin = null;      // floating camera bubble (while recording from the bubble)
 let reviewWin = null;   // the screenshot review that opens right after a shot
+let autoUpdater = null; // automatic update service (app.whenReady)
 let reviewName = null;  // capture being reviewed (captures/<name>)
 let reviewNote = "";    // the note typed on the review card — printed into the image
 let reviewBase = null;  // pristine bytes of that capture, so a note can be undone
@@ -2157,6 +2160,35 @@ function registerHandlers() {
     refreshTrayMenu();
     return state;
   });
+  /* Automatic updates. The renderer can only read status, ask for a check,
+     install an already verified update, or postpone the automatic restart —
+     it can never choose a URL, a file or a command. */
+  const disabledUpdateStatus = () => ({
+    state: "disabled",
+    currentVersion: app.getVersion(),
+    latestVersion: null,
+    releaseUrl: null,
+    percent: 0,
+    received: 0,
+    total: 0,
+    message: "Automatic updates are available in the installed Windows app.",
+    autoInstallAt: null,
+    checkedAt: null
+  });
+  ipcMain.handle("app:updateStatus", () =>
+    autoUpdater ? autoUpdater.getStatus() : disabledUpdateStatus());
+  ipcMain.handle("app:checkUpdate", async (e, opts) => {
+    if (!autoUpdater) return disabledUpdateStatus();
+    return autoUpdater.check({ manual: true, retry: !!(opts && opts.retry) });
+  });
+  ipcMain.handle("app:installUpdate", async () => {
+    if (!autoUpdater) return { ok: false, error: "Updates are unavailable." };
+    return autoUpdater.installNow({ automatic: false });
+  });
+  ipcMain.handle("app:postponeUpdate", () => {
+    if (!autoUpdater) return disabledUpdateStatus();
+    return autoUpdater.postpone();
+  });
   ipcMain.on("pip:close", () => {
     if (!alive(pipWin)) return;
     pipWin.close();
@@ -2481,6 +2513,15 @@ function broadcastSettings() {
   });
 }
 
+/* Push update state to every window (the chat window shows the banner and
+   the Settings panel shows the version), and keep the tray menu label fresh. */
+function broadcastUpdateStatus(status) {
+  BrowserWindow.getAllWindows().forEach(w => {
+    if (!w.isDestroyed()) { try { w.webContents.send("app:update", status); } catch {} }
+  });
+  try { refreshTrayMenu(); } catch {}
+}
+
 /* Rebuilt on every change so the checkmarks and the two labels always describe
    what is true right now (the menu is the app's only UI when nothing is open). */
 function refreshTrayMenu() {
@@ -2497,6 +2538,29 @@ function refreshTrayMenu() {
   };
 
   const acts = automationHost.actions();
+  const upd = autoUpdater ? autoUpdater.getStatus() : null;
+  const updateItem = upd && upd.state === "ready"
+    ? {
+        label: `Install Update v${upd.latestVersion}`,
+        click: () => { if (autoUpdater) autoUpdater.installNow({ automatic: false }).catch(() => {}); }
+      }
+    : {
+        label: "Check for Updates…",
+        enabled: !!autoUpdater,
+        click: () => {
+          if (!autoUpdater) return;
+          autoUpdater.check({ manual: true }).then(st => {
+            if (st.state === "up-to-date") {
+              trayBalloon("Loopback is up to date", `You’re running the latest version (v${st.currentVersion}).`);
+            } else if (st.state === "error") {
+              trayBalloon("Update check failed", st.message || "Couldn’t check for updates right now.");
+            } else if (st.latestVersion) {
+              trayBalloon(`Updating Loopback to v${st.latestVersion}`, "Downloading in the background — Loopback will restart to finish the update.");
+            }
+            setTimeout(refreshTrayMenu, 400);
+          }).catch(() => {});
+        }
+      };
 
   trayMenu = [
     { label: chatVisible ? "Focus Loopback" : "Open Loopback", click: () => { showChatWindow(); setTimeout(refreshTrayMenu, 400); } },
@@ -2529,6 +2593,8 @@ function refreshTrayMenu() {
       checked: cfg.runInBackground !== false,
       click: mi => save({ runInBackground: !!mi.checked })
     },
+    { type: "separator" },
+    updateItem,
     { type: "separator" },
     { label: "Quit Loopback", click: () => { isQuitting = true; app.quit(); } }
   ];
@@ -2843,6 +2909,37 @@ app.whenReady().then(() => {
   registerHandlers();
   registerQuickShortcut();
 
+  /* Automatic updates run only in the installed Windows build. A dev run,
+     a smoke test boot, or an explicit LOOPBACK_DISABLE_AUTO_UPDATE=1 launch
+     never downloads or replaces anything. */
+  try {
+    autoUpdater = autoUpdaterModule.createUpdater({
+      currentVersion: app.getVersion(),
+      userDataDir: app.getPath("userData"),
+      updatesDir: path.join(app.getPath("userData"), "updates"),
+      cacheInstallerPath: path.join(
+        process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
+        "messenger-self-chat-updater",
+        "installer.exe"
+      ),
+      exePath: process.execPath,
+      enabled: app.isPackaged
+        && process.platform === "win32"
+        && !process.env.PORTABLE_EXECUTABLE
+        && !IS_TEST_BOOT
+        && process.env.LOOPBACK_DISABLE_AUTO_UPDATE !== "1",
+      fetchImpl: (url, opts) => net.fetch(url, opts),
+      onStatus: status => broadcastUpdateStatus(status),
+      onQuit: () => { isQuitting = true; try { app.quit(); } catch {} },
+      restartArgs: process.argv.includes("--autostart") ? ["--autostart"] : [],
+      logger: (...args) => { try { console.log("[Updater]", ...args); } catch {} }
+    });
+    autoUpdater.start();
+  } catch (err) {
+    logMainError("updater", err);
+    autoUpdater = null;
+  }
+
   /* Automation IPC is registered AFTER installIpcGuard (which is installed at the top of registerHandlers),
      so the role table in src/main/ipc-policy.js governs every automation: channel. The module itself is
      initialised separately and gated out of the smoke-test boots, which must not touch real user data. */
@@ -3026,6 +3123,7 @@ app.on("before-quit", (event) => {
   ]).then(finish, finish);
 });
 app.on("will-quit", () => {
+  try { if (autoUpdater) autoUpdater.dispose(); } catch {}
   try { textsel.stop(); } catch {}
   try { globalShortcut.unregisterAll(); } catch {}
 });

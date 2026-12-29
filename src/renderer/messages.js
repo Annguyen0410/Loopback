@@ -225,9 +225,15 @@ export function render(scroll) {
   renderHeader(chat, list);
   const empty = $("emptyState") || emptyStateEl;
   if (empty) emptyStateEl = empty;
-  msgs.innerHTML = "";
+  /* Keep the empty-state node in the DOM instead of detaching it with the
+     message rows. It used to survive only in a closure, so while a chat had
+     messages #emptyState was missing from the document altogether. */
+  for (const node of [...msgs.children]) {
+    if (node !== empty) node.remove();
+  }
+  if (empty && !empty.parentElement) msgs.append(empty);
   if (!list.length) {
-    if (empty) { msgs.append(empty); empty.hidden = false; }
+    if (empty) { if (!empty.parentElement) msgs.append(empty); empty.hidden = false; }
     updatePinned();
     updateMeta();
     renderConvList();
