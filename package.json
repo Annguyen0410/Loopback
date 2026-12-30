@@ -1,6 +1,6 @@
 {
   "name": "messenger-self-chat",
-  "version": "1.11.3",
+  "version": "1.12.0",
   "description": "Loopback — a private, local-first chat with yourself, with TaskOrbit automation and World Monitor workspaces.",
   "author": "An Nguyen <Annguyen0410@users.noreply.github.com>",
   "homepage": "https://annguyen0410.github.io/Loopback/",
@@ -46,6 +46,9 @@
       "shot-overlay.html",
       "shot-overlay.js",
       "shot-preload.js",
+      "rec-overlay.html",
+      "rec-overlay.js",
+      "rec-preload.js",
       "review.html",
       "review.js",
       "review-preload.js",
@@ -61,7 +64,8 @@
     "asarUnpack": [
       "node_modules/koffi/**/*",
       "node_modules/@koromix/**/*",
-      "src/main/textsel-ocr.ps1"
+      "src/main/textsel-ocr.ps1",
+      "src/main/textsel-ocr/**/*"
     ],
     "directories": {
       "buildResources": "assets"

@@ -119,6 +119,9 @@ contextBridge.exposeInMainWorld("api", {
   /* Screenshots + screen recordings + media library */
   capture: {
     startShot: () => ipcRenderer.invoke("capture:startShot"),
+    // Ask WHERE/with what to record: drag a region or pick full screen, plus
+    // the camera/microphone states chosen before recording starts.
+    pickRegion: opts => ipcRenderer.invoke("capture:pickRegion", opts || {}),
     list: () => ipcRenderer.invoke("capture:list"),
     save: (name, data) => ipcRenderer.invoke("capture:save", { name, dataUrl: typeof data === "string" ? data : undefined, buffer: data instanceof ArrayBuffer ? data : undefined }),
     remove: names => ipcRenderer.invoke("capture:delete", names),

@@ -33,18 +33,29 @@ const { app, BrowserWindow, clipboard, ipcMain, screen } = require('electron');
 const { createGestures } = require('./textsel-gestures.js');
 const select = require('./textsel-select.js');
 const track = require('./textsel-track.js');
+const ocrPost = require('./textsel-ocr-post.js');
 
 /** Poll interval of the passive mouse watcher. */
 const POLL_MS = 30;
 /** While a highlight is up, its text is re-read this often to follow scrolling. */
-const TRACK_MS = 500;
+const TRACK_MS = 350;
 /** How far above/below the last known highlight the re-read looks, in physical px. */
 const TRACK_MARGIN_Y = 240;
+/** Horizontal context on each side of a tracked word: a tight crop clips the
+    glyph / line detector and misreads short words ("MiMo" -> "MiMd"). */
+const TRACK_PAD_X = 32;
+/** Gesture recognition gets the full multi-scale/contrast OCR quality. */
+const GESTURE_PASSES = 4;
+/** Tracking re-reads start lean (plain) and upgrade to the full merge if that misses. */
+const TRACK_FAST_PASSES = 1;
+const TRACK_DEEP_PASSES = 3;
+/** Keep the warm PowerShell/WinRT OCR helper alive briefly after turning off. */
+const OCR_IDLE_KEEP_MS = 30000;
 /** Virtual-key codes for the Ctrl+C that clears the highlight. */
 const VK_CONTROL = 0x11;
 const VK_C = 0x43;
 /** OCR requests take this long at most before the gesture is given up on. */
-const OCR_TIMEOUT_MS = 6000;
+const OCR_TIMEOUT_MS = 12000;
 /** "No text here" is a quiet, rate-limited complaint — not one toast per click. */
 const EMPTY_TOAST_MS = 1500;
 
@@ -184,6 +195,8 @@ let skipGesture = false;   // the press started on a window that draws with the 
 let ownWin = null;         // Loopback window the press started on (native selection there)
 let ocrProc = null;
 let ocrReady = false;
+let ocrLang = '';
+let ocrIdleTimer = null;
 let ocrSeq = 0;
 const ocrPending = new Map();
 let overlayWin = null;
@@ -251,7 +264,7 @@ function ownWindowAt(point) {
 function gestureOwnedBy(win) {
   try {
     const url = String(win.webContents.getURL() || '');
-    return url.includes('shot-overlay.html') || url.includes('textsel-highlight.html');
+    return url.includes('shot-overlay.html') || url.includes('textsel-highlight.html') || url.includes('rec-overlay.html');
   } catch { return false; }
 }
 
@@ -278,7 +291,14 @@ function ensureOcr() {
       const line = buf.slice(0, nl).replace(/\r$/, '').trim();
       buf = buf.slice(nl + 1);
       if (!line) continue;
-      if (line.startsWith('{"ready"')) { ocrReady = true; continue; }
+      if (line.startsWith('{"ready"')) {
+        try {
+          const ready = JSON.parse(line);
+          if (ready && ready.lang) ocrLang = String(ready.lang);
+        } catch {}
+        ocrReady = true;
+        continue;
+      }
       let msg = null;
       try { msg = JSON.parse(line); } catch {}
       if (!msg || msg.id == null) continue;
@@ -286,7 +306,7 @@ function ensureOcr() {
       if (!pending) continue;
       ocrPending.delete(msg.id);
       clearTimeout(pending.timer);
-      pending.resolve(msg);
+      pending.resolve(normalizeOcrResponse(msg));
     }
   });
   ocrProc.on('exit', () => {
@@ -301,6 +321,21 @@ function ensureOcr() {
   return ocrProc;
 }
 
+/**
+ * Native OCR returns line boxes (with text); WinRT returns word boxes directly.
+ * Normalize both to `words` and run the OCR confusion fixes so selection,
+ * clipboard text and tracking all see the same cleaned tokens.
+ */
+function normalizeOcrResponse(msg) {
+  if (!msg || !msg.ok) return msg;
+  let words = Array.isArray(msg.words) ? msg.words : null;
+  if (!words && Array.isArray(msg.lines)) words = ocrPost.linesToWords(msg.lines);
+  if (!words) return msg;
+  const out = { ok: true, words: ocrPost.fixWords(words) };
+  if (msg.engine) out.engine = msg.engine;
+  return out;
+}
+
 /** One region → the OCR words in it (physical screen pixels). */
 function ocrRegion(rect, passes) {
   return new Promise(resolve => {
@@ -313,7 +348,7 @@ function ocrRegion(rect, passes) {
     ocrPending.set(id, { resolve, timer });
     try {
       const payload = { id, x: rect.x, y: rect.y, w: rect.width, h: rect.height };
-      if (passes > 1) payload.passes = passes; // 2 = plain + luminance/inverted glyphs merged
+      if (passes > 1) payload.passes = passes; // up to 4 passes: plain + multi-scale/contrast luminance merged
       ocrProc.stdin.write(JSON.stringify(payload) + '\n');
     } catch (err) {
       ocrPending.delete(id);
@@ -324,10 +359,12 @@ function ocrRegion(rect, passes) {
 }
 
 function stopOcr() {
+  if (ocrIdleTimer) { clearTimeout(ocrIdleTimer); ocrIdleTimer = null; }
   if (ocrProc) {
     try { ocrProc.kill(); } catch {}
     ocrProc = null;
     ocrReady = false;
+    ocrLang = '';
   }
 }
 
@@ -446,8 +483,8 @@ let trackTimer = null;
 let trackBusy = false;
 let keysPrev = null;
 
-function startTracking(refWords, anchor, limit) {
-  tracked = { refWords, anchor, limit, offset: { x: 0, y: 0 }, margin: TRACK_MARGIN_Y };
+function startTracking(refWords, anchor, limit, text) {
+  tracked = { refWords, anchor, limit, text: String(text || ''), offset: { x: 0, y: 0 }, margin: TRACK_MARGIN_Y, deep: false, lastKey: '' };
   if (!trackTimer) trackTimer = setInterval(() => { void trackTick(); }, TRACK_MS);
 }
 
@@ -456,40 +493,53 @@ function stopTracking() {
   if (trackTimer) { clearInterval(trackTimer); trackTimer = null; }
 }
 
-/** Re-reads the area around the last known highlight and moves the boxes with the text. */
 /**
  * Re-read the highlight's source pixels and move the boxes to follow the text.
  *
- * The highlight NEVER disappears here: the user asked for it to survive
- * scrolling (up OR down) until Ctrl+C. When the words cannot be found — a
- * fast scroll moved them out of the re-read band, or OCR blinked — the boxes
- * stay exactly where they are and the band widens so the words are re-found
- * when they come back into view. Only `clearHighlight` (Ctrl+C) removes it.
+ * The highlight NEVER disappears while its words are still on screen: the user
+ * asked for it to survive scrolling (up OR down) until Ctrl+C. Fast scrolls
+ * can move the text out of the snug re-read band in one tick, and dark/coloured
+ * text can be missed by the plain OCR pass — in both cases the next tick reads
+ * the whole display height with the stronger multi-pass OCR. When the words
+ * are temporarily not found the boxes stay exactly where they were. Only
+ * `clearHighlight` (Ctrl+C) removes the highlight.
  */
 async function trackTick() {
   const t = tracked;
   if (!t || trackBusy) return;
-  const region = track.trackRegion(t.anchor, t.limit, t.margin);
+  const region = track.trackRegion(t.anchor, t.limit, t.margin, TRACK_PAD_X);
   if (!region) return;
   trackBusy = true;
   try {
-    const result = await ocrRegion(region, 1); // one pass: tracking needs the offset, not perfect text
+    const result = await ocrRegion(region, t.deep ? TRACK_DEEP_PASSES : TRACK_FAST_PASSES);
     if (tracked !== t) return;
     if (!result.ok) {
-      t.margin = track.widenMargin(t.margin, t.limit);
+      t.deep = true;
+      t.margin = t.limit && t.limit.height > 0 ? Math.max(t.margin, t.limit.height) : track.widenMargin(t.margin, t.limit);
       return;
     }
     const words = Array.isArray(result.words) ? result.words : [];
     const found = track.locate(t.refWords, words, t.offset);
     if (!found) {
-      t.margin = track.widenMargin(t.margin, t.limit);
+      t.deep = true;
+      t.margin = t.limit && t.limit.height > 0 ? Math.max(t.margin, t.limit.height) : track.widenMargin(t.margin, t.limit);
       return;
     }
+    t.deep = false;
     t.margin = TRACK_MARGIN_Y; // words found again: back to the snug band
     t.offset = { x: found.x, y: found.y };
     const rects = track.placeWords(t.refWords, t.offset, t.limit);
-    if (!rects.length) return; // text scrolled off the display: keep the last highlight, keep tracking
+    if (!rects.length) {
+      // The selected text scrolled completely off the display: hide the boxes
+      // but keep tracking, so they reappear as soon as it scrolls back in.
+      hideHighlight();
+      t.lastKey = '';
+      return;
+    }
     t.anchor = select.unionRect(rects);
+    const key = rects.map(r => `${r.x},${r.y},${r.width},${r.height}`).join(';');
+    if (key === t.lastKey) return;
+    t.lastKey = key;
     showHighlight(rects);
   } catch (err) {
     console.warn('[TextSel] tracking failed:', (err && err.message) || err);
@@ -585,19 +635,27 @@ async function runSelection(action) {
   else region = select.regionForSpan(action.rect, bounds);
   if (!region || region.width <= 0 || region.height <= 0) return;
 
-  /* Two recognition passes merged (plain + luminance/inverted glyphs): the
-     gesture path is where text is COPIED, so this is where accuracy pays. */
-  const result = await ocrRegion(region, 2);
+  /* Four recognition passes merged (multi-scale plain + contrast luminance,
+     inverted on dark panels and the opposite for mixed widgets): the gesture
+     path is where text is COPIED, so this is where accuracy pays — English,
+     digits and special characters included. */
+  const result = await ocrRegion(region, GESTURE_PASSES);
   if (!result.ok) {
     console.warn('[TextSel] OCR failed:', result.error);
     return;
   }
-  /* Junk tokens ("&", "+", "-" hallucinated on background noise or UI chrome)
-     must never reach the clipboard — they are dropped before picking. */
-  const words = select.dropJunk(Array.isArray(result.words) ? result.words : []);
+  const allWords = Array.isArray(result.words) ? result.words : [];
+  /* Isolated noise tokens ("&", "+", "-" hallucinated on background chrome)
+     must never reach the clipboard; real punctuation/symbol tokens sitting
+     next to words or digits are kept by dropJunk. */
+  const words = select.dropJunk(allWords);
   let picked = [];
   if (action.type === 'word') {
-    const word = select.pickWord(words, action.x, action.y);
+    let word = select.pickWord(words, action.x, action.y);
+    /* A double-click can land directly on an operator/punctuation token that
+       has no letter/digit neighbor (a lone "+" or "=" in a code block): fall
+       back to the raw OCR words with a tight tolerance. */
+    if (!word) word = select.pickWord(allWords, action.x, action.y, 6);
     if (word) picked = [word];
   } else {
     picked = select.pickInRect(words, action.rect);
@@ -619,7 +677,7 @@ async function runSelection(action) {
   }
   const rects = picked.map(select.wordRect);
   showHighlight(rects);
-  startTracking(picked, select.unionRect(rects), bounds);
+  startTracking(picked, select.unionRect(rects), bounds, text);
   emit({ kind: 'copied', text, words: picked.length });
 }
 
@@ -725,9 +783,14 @@ function tick() {
     skipGesture = false;
   }
   if (tracked) {
-    /* Ctrl+C ends the highlight: the text is on the clipboard now. */
+    /* Ctrl+C copies the highlighted text again (even after scrolling or if
+       something else overwrote the clipboard meanwhile) and dismisses the
+       highlight: the user never has to re-select to copy it. */
     const keys = { ctrl: mouse.keyDown(VK_CONTROL), c: mouse.keyDown(VK_C) };
-    if (track.copyChord(keysPrev, keys)) clearHighlight();
+    if (track.copyChord(keysPrev, keys)) {
+      if (tracked.text) { try { clipboard.writeText(tracked.text); } catch {} }
+      clearHighlight();
+    }
     keysPrev = keys;
   } else {
     keysPrev = null;
@@ -755,7 +818,8 @@ function snapshot() {
     enabled,
     /* External gestures need Windows + koffi; the in-app forced selection works
        everywhere. The UI may say so instead of silently doing nothing. */
-    external: supported === true
+    external: supported === true,
+    ocrLang: ocrLang || 'en-US'
   };
 }
 
@@ -765,6 +829,7 @@ function setEnabled(on) {
   enabled = next;
   if (onStateChange) { try { onStateChange(enabled); } catch {} }
   if (enabled) {
+    if (ocrIdleTimer) { clearTimeout(ocrIdleTimer); ocrIdleTimer = null; }
     startWatcher();
     applyForcedSelection();
     /* Warm the OCR helper up front: the first gesture would otherwise wait
@@ -774,7 +839,14 @@ function setEnabled(on) {
     stopWatcher();
     removeForcedSelection();
     destroyHighlight();
-    stopOcr();
+    /* Keep the warm PowerShell/WinRT helper alive briefly: toggling the mode
+       off and straight back on shouldn't pay the multi-second boot again. It
+       is still killed promptly when the app quits or the idle window expires. */
+    if (ocrProc) {
+      if (ocrIdleTimer) clearTimeout(ocrIdleTimer);
+      ocrIdleTimer = setTimeout(() => { ocrIdleTimer = null; stopOcr(); }, OCR_IDLE_KEEP_MS);
+      if (ocrIdleTimer.unref) ocrIdleTimer.unref();
+    }
     lastEmptyToast = 0;
   }
   broadcastState();

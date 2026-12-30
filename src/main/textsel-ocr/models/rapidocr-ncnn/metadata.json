@@ -1,0 +1,93 @@
+{
+  "bundle_id": "rapidocr-ncnn",
+  "model_class": "ocr",
+  "provider": "RapidAI",
+  "upstream_id": "RapidAI/RapidOcrNcnn@1.2.0+PP-OCRv6-small-det",
+  "upstream_commit": "d3602107871929529db9dceb26445e642111a13b",
+  "task": "ocr",
+  "format": "ncnn",
+  "runtime": "RapidOcrNcnn",
+  "ncnn_version": "20221128",
+  "vulkan_version": "1.3.236.0",
+  "pipeline": {
+    "det": {
+      "model": "PP-OCRv6_small_det",
+      "param": "det/PP-OCRv6_small_det.param",
+      "bin": "det/PP-OCRv6_small_det.bin"
+    },
+    "cls": {
+      "model": "ch_ppocr_mobile_v2.0_cls_infer",
+      "param": "cls/ch_ppocr_mobile_v2.0_cls_infer.param",
+      "bin": "cls/ch_ppocr_mobile_v2.0_cls_infer.bin"
+    },
+    "rec": {
+      "model": "ch_PP-OCRv3_rec_infer",
+      "param": "rec/ch_PP-OCRv3_rec_infer.param",
+      "bin": "rec/ch_PP-OCRv3_rec_infer.bin",
+      "keys": "keys/ppocr_keys_v1.txt"
+    }
+  },
+  "languages": {
+    "rapidocr_ncnn_default": [
+      "zh_CN",
+      "zh_TW",
+      "en_US",
+      "en_GB"
+    ],
+    "scripts": [
+      "Chinese Simplified",
+      "Chinese Traditional",
+      "English",
+      "digits"
+    ],
+    "default_policy": "Default OCR uses RapidOCR NCNN only; non Chinese/English locales are not enabled by default."
+  },
+  "default_params": {
+    "padding": 50,
+    "max_side_len": 1024,
+    "box_score_thresh": 0.6,
+    "box_thresh": 0.3,
+    "unclip_ratio": 2.0,
+    "do_angle": true,
+    "most_angle": true
+  },
+  "source_release": {
+    "url": "https://github.com/RapidAI/RapidOcrNcnn/releases/download/1.2.0/Project_RapidOcrNcnn-1.2.0.7z",
+    "sha256": "73f3b8d4d819cb0482ec21e3e232100844250dbff440f1bb47adbe3e94c056f5"
+  },
+  "artifacts": {
+    "cls/ch_ppocr_mobile_v2.0_cls_infer.bin": {
+      "sha256": "123644e3a61111be5317330fdd1803a8253ceaa63a9f0695076d7f84a1b35daf",
+      "size": 509096
+    },
+    "cls/ch_ppocr_mobile_v2.0_cls_infer.param": {
+      "sha256": "207a50228e6ecba8d6bd4df4259770547f43099a04978315fb4baa8d547c63b5",
+      "size": 17072
+    },
+    "keys/ppocr_keys_v1.txt": {
+      "sha256": "28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7",
+      "size": 26249
+    },
+    "rec/ch_PP-OCRv3_rec_infer.bin": {
+      "sha256": "4c5ac2ac7ffb208109fd78ded6f89d43850b721eb414a058af1dda2fe6994085",
+      "size": 10533656
+    },
+    "rec/ch_PP-OCRv3_rec_infer.param": {
+      "sha256": "4158faa4fa1a5c60d1c8ff510765a52c77abf77aeda6c1608f2ba08d3542704e",
+      "size": 13793
+    },
+    "det/PP-OCRv6_small_det.param": {
+      "sha256": "c5e12987f2e2496e7d8f1f0e5e859f98aa6138107152c9367347f8ac36932a75",
+      "size": 19210
+    },
+    "det/PP-OCRv6_small_det.bin": {
+      "sha256": "5b4317b0fcebd70a4ab957a36115498447a8f6fe57b45594c523234a8edb4c4c",
+      "size": 4852431
+    }
+  },
+  "notes": [
+    "Runtime remains RapidOcrNcnn 1.2.0, but the detection stage is upgraded to a locally converted PP-OCRv6 small det NCNN model.",
+    "Classification and recognition remain on the existing PP-OCRv3 Chinese-English NCNN artifacts for compatibility with the current Photos OCR pipeline.",
+    "The PP-OCRv6 small det NCNN artifacts were converted locally from the official PaddlePaddle PP-OCRv6_small_det_onnx release."
+  ]
+}

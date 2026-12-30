@@ -26,6 +26,8 @@ export const settings = {
   recQuality: "hd",  // "sd" | "hd" | "fhd"
   recFps: 30,        // 30 | 60
   recCursor: true,   // draw the mouse pointer into the recording
+  recCam: true,      // include the camera in the next recording (pre-record toggle)
+  recMic: true,      // include the microphone in the next recording (pre-record toggle)
   camDeviceId: "",   // "" = system default camera
   micDeviceId: ""    // "" = system default microphone
 };

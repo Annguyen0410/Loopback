@@ -27,7 +27,7 @@ device/profile; do not mark one passed unless it was actually performed on that 
       before treating it as a regression.
 - [ ] `npx electron tests/bench-monitor-requests.js 130` — request counter; compare with the numbers in
       README's *Network and the hidden workspace* section (2026-10-23 baseline: 155 total, 78 main, 35 renderer).
-- [ ] `npm run build` — produces `dist\Loopback Setup 1.9.10.exe`. The Windows target is NSIS-only;
+- [ ] `npm run build` — produces `dist\Loopback Setup 1.12.0.exe`. The Windows target is NSIS-only;
       the asar must match the working tree (excluding `package.json`, which electron-builder rewrites).
 
 ## First run / data
@@ -46,7 +46,10 @@ device/profile; do not mark one passed unless it was actually performed on that 
 - [ ] File picker, drag-and-drop, pasted clipboard image, voice note, whiteboard image.
 - [ ] Markdown links open in the system browser; `javascript:`/`file:`/`data:` links do nothing.
 - [ ] Screenshot: region selection, crop, review card, save, copy, reveal, delete.
-- [ ] Screen recording: pause/resume, camera on/off, stop/save, playback and seeking in the media library.
+- [ ] Screen recording: full screen or crop region with outside dimmed, pre-record camera/microphone toggles,
+      pause/resume, camera on/off, stop/save, playback and seeking in the media library.
+- [ ] Text selection mode: double-click/drag outside the app, English words/digits/symbols, highlight follows
+      scrolling, Ctrl+C copies immediately; in-app selection still works natively.
 - [ ] PiP: S/M/L, vertical/horizontal, drag, dock, collapse/expand, multi-monitor and negative coordinates.
 - [ ] Themes: light/dark and all 16 accents; focus rings, contrast, tooltips, narrow window overflow.
 - [ ] Tray: close keeps the app running when *Keep running in the tray* is on; open/quit from the tray.

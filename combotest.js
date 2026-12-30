@@ -83,6 +83,7 @@ const findPip = () => byUrl("pip=1");
 const findQuick = () => byUrl("quick.html");
 const findMonitor = () => byUrl("monitor.html");
 const findShot = () => byUrl("shot-overlay.html");
+const findRecPicker = () => byUrl("rec-overlay.html");
 const findCam = () => byUrl("cam.html");
 async function waitFor(fn, tries, ms) {
   for (let i = 0; i < tries; i++) { const v = fn(); if (v) return v; await wait(ms || 150); }
@@ -392,6 +393,12 @@ app.whenReady().then(async () => {
     await prun(SETUP);
     await wait(400);
     await clickId(pip, "btnBubbleRec");
+    const recPicker = await waitFor(() => {
+      const w = findRecPicker();
+      return w && !w.webContents.isLoading() ? w : null;
+    }, 80, 50);
+    if (recPicker) await clickId(recPicker, "btnFull").catch(() => {});
+    check("E: recording asks for the area first (full screen chosen)", !!recPicker);
     const recOn = await poll(() => prun(`!document.getElementById('recHud').hidden`), 40, 250);
     check("E: a recording starts from the collapsed bubble", recOn === true);
     const cam = await waitFor(findCam, 30);

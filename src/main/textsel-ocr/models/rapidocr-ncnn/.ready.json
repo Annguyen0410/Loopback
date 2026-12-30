@@ -1,0 +1,13 @@
+{
+  "bundle_id": "rapidocr-ncnn",
+  "artifacts": [
+    "det/PP-OCRv6_small_det.param",
+    "det/PP-OCRv6_small_det.bin",
+    "cls/ch_ppocr_mobile_v2.0_cls_infer.param",
+    "cls/ch_ppocr_mobile_v2.0_cls_infer.bin",
+    "rec/ch_PP-OCRv3_rec_infer.param",
+    "rec/ch_PP-OCRv3_rec_infer.bin",
+    "keys/ppocr_keys_v1.txt",
+    "metadata.json"
+  ]
+}

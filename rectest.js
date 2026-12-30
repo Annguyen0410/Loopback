@@ -26,6 +26,21 @@ if (process.env.RECTEST_USERDATA) {
 require("./main.js");
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
+/* Recording now opens an area picker first. */
+async function waitRecOverlay() {
+  for (let i = 0; i < 80; i++) {
+    const w = BrowserWindow.getAllWindows().find(x => !x.isDestroyed() && String(x.webContents.getURL()).includes("rec-overlay.html"));
+    if (w && !w.webContents.isLoading()) return w;
+    await wait(50);
+  }
+  return null;
+}
+async function pickFullScreen() {
+  const w = await waitRecOverlay();
+  if (!w) return false;
+  await w.webContents.executeJavaScript("document.getElementById('btnFull').click()").catch(() => {});
+  return true;
+}
 let failed = false;
 function check(name, cond, extra) {
   console.log((cond ? "PASS" : "FAIL") + "  " + name + (extra !== undefined ? " :: " + JSON.stringify(extra) : ""));
@@ -90,7 +105,9 @@ const SETUP = `
       window.__gdm = c || null;
       return new MediaStream(screen.captureStream(30).getVideoTracks());
     };
-    navigator.mediaDevices.getUserMedia = async () => {
+    window.__gumCalls = [];
+    navigator.mediaDevices.getUserMedia = async c => {
+      window.__gumCalls.push(c || null);
       const s = cam.captureStream(15);
       window.__camTrack = s.getVideoTracks()[0];
       return new MediaStream(s.getVideoTracks());
@@ -200,6 +217,7 @@ app.whenReady().then(async () => {
     await run(SETUP);
 
     await run(`document.getElementById('btnScreenRec').click()`);
+    check("recording opens the area picker first", await pickFullScreen());
     let hudOn = false;
     for (let i = 0; i < 40 && !hudOn; i++) {
       hudOn = await run(`!document.getElementById('recHud').hidden`);
@@ -258,6 +276,126 @@ app.whenReady().then(async () => {
     check("the recording saved a real file",
       after.names.some(n => /^rec-.*\.webm$/.test(n)) && after.hud === false,
       after);
+
+    /* ---- 6. area picker: cancel is clean, drag records only that area,
+       and camera/mic can be switched off before recording ------------------ */
+    await wait(400);
+    await run(`window.__gumCalls = []`);
+    await run(`document.getElementById('btnScreenRec').click()`);
+    const cancelOverlay = await waitRecOverlay();
+    check("the area picker opens before a second recording", !!cancelOverlay);
+    if (cancelOverlay) await cancelOverlay.webContents.executeJavaScript("document.getElementById('btnCancel').click()").catch(() => {});
+    await wait(600);
+    const cancelled = await run(`({
+      hud: !document.getElementById('recHud').hidden,
+      busy: document.getElementById('btnScreenRec').classList.contains('busy'),
+      gum: (window.__gumCalls || []).length
+    })`).catch(() => null);
+    const overlayGone = !BrowserWindow.getAllWindows().some(x => !x.isDestroyed() && String(x.webContents.getURL()).includes("rec-overlay.html"));
+    check("cancelling the area picker leaves no recording, stuck busy or opened devices",
+      !!cancelled && cancelled.hud === false && cancelled.busy === false && cancelled.gum === 0 && overlayGone,
+      { cancelled, overlayGone });
+
+    /* Camera / Microphone off in the picker: no getUserMedia at all. */
+    await wait(300);
+    await run(`window.__gumCalls = []`);
+    await run(`document.getElementById('btnScreenRec').click()`);
+    const offOverlay = await waitRecOverlay();
+    check("area picker opens with camera/mic toggles", !!offOverlay && await offOverlay.webContents.executeJavaScript(`(function(){
+      const cam = document.getElementById('btnCam'), mic = document.getElementById('btnMic');
+      return !!cam && !!mic && cam.textContent.includes('Cam on') && mic.textContent.includes('Mic on');
+    })()`).catch(() => false));
+    if (offOverlay) {
+      await offOverlay.webContents.executeJavaScript(`(function(){
+        document.getElementById('btnCam').click();
+        document.getElementById('btnMic').click();
+        const s = { cam: document.getElementById('btnCam').textContent, mic: document.getElementById('btnMic').textContent };
+        window.__toggleState = s;
+      })()`).catch(() => {});
+      const toggled = await offOverlay.webContents.executeJavaScript(`({ cam: document.getElementById('btnCam').textContent, mic: document.getElementById('btnMic').textContent })`).catch(() => null);
+      check("the picker toggles show Cam off / Mic off before recording",
+        !!toggled && toggled.cam.includes('Cam off') && toggled.mic.includes('Mic off'), toggled);
+      await offOverlay.webContents.executeJavaScript("document.getElementById('btnFull').click()").catch(() => {});
+    }
+    let offHud = false;
+    for (let i = 0; i < 40 && !offHud; i++) {
+      offHud = await run(`!document.getElementById('recHud').hidden`);
+      if (!offHud) await wait(200);
+    }
+    await wait(700);
+    const offRec = await run(`(async()=>{
+      const cam = await import('./src/renderer/camera.js');
+      return {
+        hud: !document.getElementById('recHud').hidden,
+        gum: (window.__gumCalls || []).length,
+        camLive: cam.isLive(),
+        tracks: window.__mrStream ? window.__mrStream.getTracks().map(t => t.kind + ':' + t.readyState) : null,
+        camBtnOff: document.getElementById('recHudCam').classList.contains('off'),
+        micBtnOff: document.getElementById('recHudMic').classList.contains('off')
+      };
+    })()`);
+    check("camera/mic off before recording opens no devices and records video only",
+      offRec.hud === true && offRec.gum === 0 && offRec.camLive === false &&
+      Array.isArray(offRec.tracks) && offRec.tracks.length === 1 && offRec.tracks[0] === 'video:live' &&
+      offRec.camBtnOff === true && offRec.micBtnOff === true, offRec);
+    const offSaved = await run(`window.api.loadSettings()`);
+    check("the pre-record camera/mic states are saved for the next recording",
+      offSaved.recCam === false && offSaved.recMic === false, { recCam: offSaved.recCam, recMic: offSaved.recMic });
+    await wait(900);
+    await run(`document.getElementById('recHudDiscard').click()`);
+    for (let i = 0; i < 40; i++) {
+      if (await run(`document.getElementById('recHud').hidden`)) break;
+      await wait(200);
+    }
+    await wait(500);
+
+    /* Drag a region: middle half of the 1280×720 fake screen → 640×360.
+       The picker remembered cam/mic off from the previous run; flip them back on. */
+    const countBefore = after.names.length;
+    await run(`document.getElementById('btnScreenRec').click()`);
+    const regionOverlay = await waitRecOverlay();
+    check("area picker opens for a cropped recording", !!regionOverlay);
+    if (regionOverlay) {
+      const prefs = await regionOverlay.webContents.executeJavaScript(`({
+        cam: document.getElementById('btnCam').textContent,
+        mic: document.getElementById('btnMic').textContent
+      })`).catch(() => null);
+      check("the picker starts from the saved camera/mic states (off)",
+        !!prefs && prefs.cam.includes('Cam off') && prefs.mic.includes('Mic off'), prefs);
+      await regionOverlay.webContents.executeJavaScript(`(function(){
+        document.getElementById('btnCam').click();
+        document.getElementById('btnMic').click();
+        const q = new URLSearchParams(location.search);
+        const dx = Number(q.get('dx')) || 0, dy = Number(q.get('dy')) || 0;
+        const dw = Number(q.get('dw')) || innerWidth, dh = Number(q.get('dh')) || innerHeight;
+        const loc = (nx, ny) => ({ x: (dx + nx * dw) - window.screenX, y: (dy + ny * dh) - window.screenY });
+        const a = loc(0.25, 0.25), b = loc(0.75, 0.75);
+        const mk = (type, p) => new PointerEvent(type, {
+          bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+          pointerId: 1, clientX: p.x, clientY: p.y
+        });
+        document.dispatchEvent(mk('pointerdown', a));
+        document.dispatchEvent(mk('pointermove', b));
+        document.dispatchEvent(mk('pointerup', b));
+      })()`).catch(() => {});
+    }
+    let regionHud = false;
+    for (let i = 0; i < 40 && !regionHud; i++) {
+      regionHud = await run(`!document.getElementById('recHud').hidden`);
+      if (!regionHud) await wait(200);
+    }
+    const regionCanvas = await run(`window.__recCanvas ? { w: window.__recCanvas.width, h: window.__recCanvas.height } : null`);
+    check("dragging a region records only that area (middle half of 1280×720 = 640×360)",
+      regionHud && !!regionCanvas && regionCanvas.w === 640 && regionCanvas.h === 360, { regionHud, regionCanvas });
+    await wait(1100);
+    await run(`document.getElementById('recHudStop').click()`);
+    await wait(2500);
+    const afterRegion = await run(`(async()=>{ const l = await window.api.capture.list(); return { count: l.length, hud: !document.getElementById('recHud').hidden }; })()`);
+    check("the cropped recording also saves a real file",
+      afterRegion.hud === false && afterRegion.count > countBefore, { countBefore, afterRegion });
+    const restored = await run(`window.api.loadSettings()`);
+    check("camera/mic turned back on in the picker are saved again",
+      restored.recCam === true && restored.recMic === true, { recCam: restored.recCam, recMic: restored.recMic });
 
     for (const id of ["recHudDiscard", "btnCloseMedia", "btnCloseMini"]) {
       await run(`(function(){ const b = document.getElementById('${id}'); if (b) b.click(); })()`).catch(() => {});

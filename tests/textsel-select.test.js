@@ -120,16 +120,49 @@ test('isJunkToken flags only short symbol tokens, never real words', () => {
   assert.equal(sel.isJunkToken(null), true);
 });
 
-test('dropJunk removes hallucinated symbol tokens and keeps everything else', () => {
+test('pickWord prefers the enclosing box with the nearest centre over a loose overflow', () => {
+  const words = [
+    word('outer', 0, 0, 200, 40),
+    word('inner', 90, 10, 30, 20)
+  ];
+  assert.equal(sel.pickWord(words, 110, 28).text, 'inner');
+});
+
+test('composeText glues standalone punctuation back to its neighbors', () => {
+  const words = [
+    word('Hi', 0, 0, 20, 16),
+    word(',', 22, 0, 5, 16),
+    word('there', 30, 0, 40, 16),
+    word('(', 0, 30, 8, 16),
+    word('beta', 10, 30, 30, 16),
+    word(')', 42, 30, 8, 16),
+    word('!', 52, 30, 5, 16)
+  ];
+  assert.equal(sel.composeText(words), 'Hi, there\n(beta)!');
+});
+
+test('composeText keeps symbols separate with spaces where they are operators', () => {
+  const words = [
+    word('a', 0, 0, 10, 16),
+    word('+', 14, 0, 10, 16),
+    word('b', 28, 0, 10, 16),
+    word('=', 42, 0, 10, 16),
+    word('42', 56, 0, 18, 16)
+  ];
+  assert.equal(sel.composeText(words), 'a + b = 42');
+});
+
+test('dropJunk keeps punctuation/symbols next to real words and drops isolated noise', () => {
   const words = [
     { text: 'Claude', x: 0, y: 0, w: 40, h: 12 },
     { text: '&', x: 50, y: 0, w: 6, h: 12 },
     { text: 'Haiku', x: 60, y: 0, w: 30, h: 12 },
     { text: '5.5', x: 95, y: 0, w: 18, h: 12 },
     { text: '+', x: 120, y: 0, w: 6, h: 12 },
-    { text: 'a', x: 130, y: 0, w: 6, h: 12 }
+    { text: 'a', x: 130, y: 0, w: 6, h: 12 },
+    { text: '&', x: 500, y: 300, w: 6, h: 12 }
   ];
-  assert.deepEqual(sel.dropJunk(words).map(w => w.text), ['Claude', 'Haiku', '5.5', 'a']);
+  assert.deepEqual(sel.dropJunk(words).map(w => w.text), ['Claude', '&', 'Haiku', '5.5', '+', 'a']);
   assert.deepEqual(sel.dropJunk([]), []);
   assert.deepEqual(sel.dropJunk(null), []);
   assert.deepEqual(sel.dropJunk([{ text: '---' }]).map(w => w.text), ['---']);

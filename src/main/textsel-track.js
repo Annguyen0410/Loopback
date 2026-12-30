@@ -23,13 +23,17 @@ const BUCKET_PX = 4;
  * The diacritic fold is the important part — Windows OCR flips accents between
  * two reads of the same pixels ("trường" becomes "truong" or "trưang"), and for
  * Vietnamese text that would make every re-read look like different words.
+ * A token made ONLY of symbols ("+", "=>") keeps its symbols, so a selection
+ * of code operators can still be followed while scrolling.
  */
 function normalize(text) {
-  return String(text == null ? '' : text)
+  const folded = String(text == null ? '' : text)
     .toLowerCase()
     .replace(/đ/g, 'd')
-    .normalize('NFD').replace(/[\u0300-\u036f]+/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, '');
+    .normalize('NFD').replace(/[\u0300-\u036f]+/g, '');
+  const alnum = folded.replace(/[^\p{L}\p{N}]+/gu, '');
+  if (alnum) return alnum;
+  return folded.replace(/\s+/g, '');
 }
 
 /** Levenshtein distance, giving up as soon as it passes `max`. */
@@ -65,6 +69,67 @@ function sameWord(a, b) {
 }
 
 /**
+ * Adjacent words on the same OCR line that spell one reference token:
+ * Windows OCR sometimes splits `API_KEY=v2.5.1` or `snake_case_name` into two
+ * or three words on one pass and reads it as one word on the next. Joining
+ * consecutive words (same line, close horizontally) gives those re-reads a
+ * candidate box with the union position, so the scroll offset can still be
+ * computed instead of losing the selection.
+ */
+function neighborTokens(found) {
+  const sorted = found
+    .filter(f => f && f.text != null && String(f.text).trim())
+    .slice()
+    .sort((a, b) => (Number(a.y) - Number(b.y)) || (Number(a.x) - Number(b.x)));
+  const groups = [];
+  for (const f of sorted) {
+    const h = Number(f.h) || 10;
+    const c = (Number(f.y) || 0) + h / 2;
+    const last = groups[groups.length - 1];
+    const lineHeight = Math.max(last ? last.height : 0, h);
+    if (last && Math.abs(c - last.centre) <= Math.max(10, lineHeight * 0.75)) {
+      last.words.push(f);
+      last.height = Math.max(last.height, h);
+    } else {
+      groups.push({ centre: c, height: h, words: [f] });
+    }
+  }
+  const out = new Map();
+  for (const group of groups) {
+    const words = group.words.sort((a, b) => Number(a.x) - Number(b.x));
+    for (let i = 0; i < words.length; i++) {
+      let key = '';
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let j = i; j < words.length && j < i + 4; j++) {
+        const w = words[j];
+        if (j > i) {
+          const prev = words[j - 1];
+          const gap = Number(w.x) - (Number(prev.x) + (Number(prev.w) || 0));
+          const lineH = Math.max(Number(w.h) || 10, Number(prev.h) || 10);
+          if (gap > Math.max(24, lineH * 2)) break;
+        }
+        key += normalize(w.text);
+        if (!key) continue;
+        const wx = Number(w.x) || 0, wy = Number(w.y) || 0;
+        const ww = Number(w.w) || 0, wh = Number(w.h) || 0;
+        minX = Math.min(minX, wx); minY = Math.min(minY, wy);
+        maxX = Math.max(maxX, wx + ww); maxY = Math.max(maxY, wy + wh);
+        if (j > i && !out.has(key)) {
+          out.set(key, [{
+            text: words.slice(i, j + 1).map(w => String(w.text)).join(''),
+            x: minX,
+            y: minY,
+            w: maxX - minX,
+            h: maxY - minY
+          }]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Where the reference words are now.
  *
  * refWords: the selected words as they were when highlighted (`{ text, x, y, w, h }`).
@@ -90,15 +155,18 @@ function locate(refWords, foundWords, lastOffset) {
     if (!byText.has(key)) byText.set(key, []);
     byText.get(key).push(f);
   }
+  const joined = neighborTokens(found);
 
   /* bucket → { refs: Set of reference indices, sx, sy } */
   const votes = new Map();
   refs.forEach((r, i) => {
     const key = normalize(r && r.text);
     if (!key) return;
-    /* Exact matches first; only when there are none does the fuzzy fallback
-       look — a misread must not steal a vote from the real word. */
+    /* Exact matches first, then tokens OCR split into adjacent words; only
+       when there are none does the fuzzy fallback look — a misread must not
+       steal a vote from the real word. */
     let cands = byText.get(key);
+    if (!cands || !cands.length) cands = joined.get(key);
     if (!cands || !cands.length) {
       cands = foundAll.filter(e => sameWord(key, e.key)).map(e => e.f);
     }
@@ -172,9 +240,15 @@ function intersect(a, b) {
  * size keeps the words in view), clipped to `limit` (the source window and its
  * display). Null when nothing is left.
  */
-function trackRegion(region, limit, marginY) {
+function trackRegion(region, limit, marginY, padX) {
   const m = Math.max(0, Number(marginY) || 0);
-  const band = { x: region.x, y: region.y - m, width: region.width, height: region.height + 2 * m };
+  const px = Math.max(0, Number(padX) || 0);
+  const band = {
+    x: region.x - px,
+    y: region.y - m,
+    width: region.width + 2 * px,
+    height: region.height + 2 * m
+  };
   return intersect(band, limit);
 }
 

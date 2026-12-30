@@ -57,21 +57,26 @@ function distanceTo(rect, x, y) {
 function pickWord(words, x, y, tolerance) {
   const tol = Number.isFinite(tolerance) ? tolerance : 20;
   const list = Array.isArray(words) ? words.filter(w => w && w.text) : [];
-  let best = null;
-  let bestDist = Infinity;
+  let inside = null;
+  let insideScore = Infinity;
+  let nearest = null;
+  let nearestDist = Infinity;
   for (const word of list) {
     const r = inflate(wordRect(word), 3, 3);
     if (contains(r, x, y, 0)) {
-      /* An enclosing box wins outright; among overlapping boxes the tighter one
-         (closest centre) is the word actually under the cursor. */
-      const d = distanceTo(wordRect(word), x, y);
-      if (d < bestDist) { best = word; bestDist = d; }
+      /* An enclosing box wins outright; among overlapping boxes the one whose
+         centre is closest to the click is the word actually under the cursor. */
+      const cx = r.x + r.width / 2;
+      const cy = r.y + r.height / 2;
+      const score = Math.hypot(x - cx, y - cy);
+      if (score < insideScore) { inside = word; insideScore = score; }
       continue;
     }
     const d = distanceTo(r, x, y);
-    if (d < bestDist) { best = word; bestDist = d; }
+    if (d < nearestDist) { nearest = word; nearestDist = d; }
   }
-  return best && bestDist <= tol ? best : null;
+  if (inside) return inside;
+  return nearest && nearestDist <= tol ? nearest : null;
 }
 
 /**
@@ -92,7 +97,24 @@ function pickInRect(words, rect, padX, padY) {
  * a new line starts when a word sits clearly below the current one. OCR returns
  * reading order per line but not the line breaks, and a paragraph pasted as one
  * endless row would be useless.
+ *
+ * Punctuation that OCR hands back as its own token is glued back where it
+ * belongs ("Hi , there" → "Hi, there", "( beta )" → "(beta)") instead of
+ * turning into extra spaces around the special character.
  */
+function joinLineWords(words) {
+  let lineText = '';
+  for (const word of words) {
+    const token = String(word.text).trim();
+    if (!token) continue;
+    if (!lineText) { lineText = token; continue; }
+    const noSpaceBefore = /^[),.;:!?\]}]/.test(token);
+    const noSpaceAfterOpen = /[(\[{]$/.test(lineText);
+    lineText += (noSpaceBefore || noSpaceAfterOpen) ? token : ' ' + token;
+  }
+  return lineText;
+}
+
 function composeText(words) {
   const sorted = (Array.isArray(words) ? words.slice() : [])
     .filter(w => w && w.text && String(w.text).trim())
@@ -102,7 +124,8 @@ function composeText(words) {
   for (const word of sorted) {
     const r = wordRect(word);
     const centre = r.y + r.height / 2;
-    const sameLine = current && Math.abs(centre - current.centre) <= Math.max(10, Math.min(current.height, r.height) * 0.75);
+    const lineHeight = Math.max(current ? current.height : 0, r.height || 10);
+    const sameLine = current && Math.abs(centre - current.centre) <= Math.max(10, lineHeight * 0.75);
     if (sameLine) {
       current.words.push(word);
       current.height = Math.max(current.height, r.height);
@@ -112,10 +135,7 @@ function composeText(words) {
     }
   }
   return lines
-    .map(line => line.words
-      .sort((a, b) => Number(a.x) - Number(b.x))
-      .map(w => String(w.text).trim())
-      .join(' '))
+    .map(line => joinLineWords(line.words.slice().sort((a, b) => Number(a.x) - Number(b.x))))
     .join('\n');
 }
 
@@ -169,8 +189,8 @@ function regionForSpan(rect, screen, padX, padY) {
 /**
  * OCR hallucinates tiny symbol tokens on background noise and UI chrome —
  * "&", "+", "-", "e." — and they pollute the copied text. A token of 2 chars
- * or fewer with NO letter and NO digit is never a real word. Symbol RUNS of 3+
- * ("---", "***") can be real content and are kept.
+ * or fewer with NO letter and NO digit is never a real word on its own. Symbol
+ * RUNS of 3+ ("---", "***") can be real content and are kept.
  */
 function isJunkToken(text) {
   const t = String(text == null ? '' : text).trim();
@@ -178,9 +198,42 @@ function isJunkToken(text) {
   return !/[\p{L}\p{N}]/u.test(t);
 }
 
-/** The recognised words minus the junk tokens above. */
+/** Two word boxes sit on the same visual line. */
+function sameVisualLine(a, b) {
+  const ra = wordRect(a);
+  const rb = wordRect(b);
+  const ah = ra.height || 10;
+  const bh = rb.height || 10;
+  const ac = ra.y + ah / 2;
+  const bc = rb.y + bh / 2;
+  return Math.abs(ac - bc) <= Math.max(10, Math.min(ah, bh) * 0.75);
+}
+
+/**
+ * The recognised words minus isolated noise tokens. Short punctuation/symbol
+ * tokens are REAL content when they sit next to words or digits on the same
+ * line — "a + b", "x = 1", "$10", "#42", "Hi!", "user@host", "[]" — so only
+ * symbols floating far from any real token (OCR noise on background chrome)
+ * are dropped. Lone symbol-only selections still work: when a region contains
+ * no letters/digits at all, nothing is kept here and the click path can fall
+ * back to the raw OCR tokens.
+ */
 function dropJunk(words) {
-  return (Array.isArray(words) ? words : []).filter(w => w && !isJunkToken(w.text));
+  const list = (Array.isArray(words) ? words : []).filter(w => w && w.text != null && String(w.text).trim());
+  const real = list.filter(w => !isJunkToken(w.text));
+  if (!real.length) return [];
+  return list.filter(w => {
+    if (!isJunkToken(w.text)) return true;
+    const sym = wordRect(w);
+    for (const r of real) {
+      if (!sameVisualLine(w, r)) continue;
+      const rr = wordRect(r);
+      const gap = Math.max(sym.x - (rr.x + rr.width), rr.x - (sym.x + sym.width), 0);
+      const lineH = Math.max(sym.height || 10, rr.height || 10);
+      if (gap <= Math.max(24, lineH * 2.5)) return true;
+    }
+    return false;
+  });
 }
 
 module.exports = {
@@ -195,6 +248,7 @@ module.exports = {
   clampToScreen,
   bandAround,
   regionForSpan,
+  sameVisualLine,
   isJunkToken,
   dropJunk
 };

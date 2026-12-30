@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+  <title>Record area</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%;overflow:hidden;background:transparent;cursor:crosshair;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+    #dim{position:absolute;inset:0;background:rgba(0,0,0,.6);pointer-events:none;transition:opacity .08s}
+    body.picking #dim{opacity:0}
+    #sel{
+      position:absolute;display:none;pointer-events:none;background:transparent;
+      box-shadow:0 0 0 9999px rgba(0,0,0,.6),0 0 0 2px #ef4444,0 0 0 4px rgba(255,255,255,.75);
+      border-radius:2px
+    }
+    #sel.on{display:block}
+    #bar{
+      position:fixed;left:50%;top:22px;transform:translateX(-50%);display:flex;align-items:center;
+      justify-content:center;gap:8px;z-index:5;cursor:default;max-width:calc(100vw - 24px);flex-wrap:wrap
+    }
+    #bar button{
+      border:0;border-radius:10px;padding:10px 14px;font:600 13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.4);white-space:nowrap;display:inline-flex;align-items:center;gap:6px
+    }
+    #bar button svg{width:14px;height:14px;flex:0 0 auto}
+    #btnCancel{background:rgba(32,34,38,.96);color:#e4e6eb}
+    #btnCancel:hover{background:#3a3b3c}
+    .toggle-btn{background:rgba(32,34,38,.96);color:#e4e6eb}
+    .toggle-btn:hover{background:#3a3b3c}
+    .toggle-btn.on{background:rgba(34,197,94,.24);color:#4ade80;box-shadow:0 6px 24px rgba(0,0,0,.4),inset 0 0 0 1px rgba(74,222,128,.45)}
+    .toggle-btn.on:hover{background:rgba(34,197,94,.32)}
+    .toggle-btn.off{background:rgba(239,68,68,.22);color:#f87171;box-shadow:0 6px 24px rgba(0,0,0,.4),inset 0 0 0 1px rgba(248,113,113,.45)}
+    .toggle-btn.off:hover{background:rgba(239,68,68,.3)}
+    #btnFull{background:#ef4444;color:#fff}
+    #btnFull:hover{background:#dc2626}
+    #hint{
+      position:fixed;left:50%;bottom:34px;transform:translateX(-50%);
+      background:rgba(15,16,18,.92);color:#e4e6eb;padding:10px 18px;border-radius:12px;
+      font:600 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+      box-shadow:0 8px 32px rgba(0,0,0,.45);z-index:5;border:1px solid rgba(255,255,255,.08);pointer-events:none;
+      white-space:nowrap
+    }
+    #dims{
+      position:fixed;right:24px;bottom:34px;background:rgba(15,16,18,.92);color:#fca5a5;
+      padding:8px 12px;border-radius:10px;font:700 12px/1.2 ui-monospace,monospace;
+      border:1px solid rgba(255,255,255,.08);z-index:5;pointer-events:none;min-width:84px;text-align:center
+    }
+    @media (max-width:640px){
+      #hint{font-size:11px;padding:8px 12px;white-space:normal;text-align:center;max-width:calc(100vw - 24px)}
+      #bar button{padding:8px 10px;font-size:12px}
+    }
+  </style>
+</head>
+<body>
+  <div id="dim"></div>
+  <div id="sel"></div>
+  <div id="bar">
+    <button id="btnCancel" type="button">Cancel (Esc)</button>
+    <button id="btnCam" class="toggle-btn on" type="button" aria-pressed="false" title="Camera on — click to turn it off before recording">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+      <span id="btnCamText">Cam on</span>
+    </button>
+    <button id="btnMic" class="toggle-btn on" type="button" aria-pressed="false" title="Microphone on — click to turn it off before recording">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      <span id="btnMicText">Mic on</span>
+    </button>
+    <button id="btnFull" type="button">Record full screen</button>
+  </div>
+  <div id="hint">Drag to choose the area to record · Esc to cancel</div>
+  <div id="dims">Full screen</div>
+  <script src="rec-overlay.js"></script>
+</body>
+</html>

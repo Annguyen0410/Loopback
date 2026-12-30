@@ -1553,6 +1553,139 @@ function registerHandlers() {
     if (isShotPicker(w)) showShotPicker(w);
   });
 
+  /* ===== Recording area picker =====
+     Starting a screen recording first asks WHERE and WITH WHAT: drag a
+     rectangle to record only that area, or pick "Record full screen", and flip
+     camera / microphone on or off before anything rolls. The overlay is a
+     transparent live-desktop picker (no screen grab, no PNG to decode) so it
+     appears at once; the screen stream is already being opened in the
+     background by the recording window, and the camera/mic are only touched
+     after the picker answers (turning them off must not open the hardware).
+     Esc / Cancel records nothing. */
+  let recPickWin = null;
+  let recPickPending = null; // { finish(result), cam, mic } while a picker is waiting
+  let recPickPromise = null;
+
+  const clamp01 = v => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+  function sanitizeRegion(raw) {
+    const x = clamp01(Number(raw && raw.x));
+    const y = clamp01(Number(raw && raw.y));
+    const w = Math.min(1 - x, clamp01(Number(raw && raw.w)));
+    const h = Math.min(1 - y, clamp01(Number(raw && raw.h)));
+    if (w <= 0.002 || h <= 0.002) return null;
+    return { x, y, w, h };
+  }
+
+  function openRecRegionPicker(opts) {
+    const prefs = {
+      cam: !opts || opts.cam !== false,
+      mic: !opts || opts.mic !== false
+    };
+    if (recPickPromise) return recPickPromise;
+    recPickPromise = createRecRegionPicker(prefs).finally(() => { recPickPromise = null; });
+    return recPickPromise;
+  }
+
+  function createRecRegionPicker(prefs) {
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = result => {
+        if (settled) return;
+        settled = true;
+        recPickPending = null;
+        const w = recPickWin;
+        recPickWin = null;
+        if (w && !w.isDestroyed()) { try { w.close(); } catch {} }
+        resolve(result);
+      };
+      recPickPending = { finish, cam: prefs.cam, mic: prefs.mic };
+      try {
+        const pt = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        const b = pt.bounds;
+        const dpr = pt.scaleFactor || 1;
+        let phys = null;
+        try { phys = screen.dipToScreenRect(null, b); } catch {}
+        if (!phys || !(phys.width > 0) || !(phys.height > 0)) {
+          phys = {
+            x: Math.round(b.x * dpr), y: Math.round(b.y * dpr),
+            width: Math.round(b.width * dpr), height: Math.round(b.height * dpr)
+          };
+        }
+        const w = new BrowserWindow({
+          x: b.x, y: b.y, width: b.width, height: b.height,
+          frame: false, transparent: true, resizable: false, movable: false,
+          fullscreen: false, simpleFullscreen: false,
+          alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
+          show: false, backgroundColor: "#00000000",
+          webPreferences: {
+            preload: path.join(__dirname, "rec-preload.js"),
+            contextIsolation: true, nodeIntegration: false, sandbox: true,
+            backgroundThrottling: false
+          }
+        });
+        recPickWin = w;
+        try { w.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }); } catch {}
+        try { w.setAlwaysOnTop(true, "screen-saver"); } catch {}
+        // Keep the picker itself out of the capture stream that is opening now.
+        try { w.setContentProtection(true); } catch {}
+        w.webContents.on("render-process-gone", () => finish({ ok: false, error: "picker-crashed" }));
+        w.on("closed", () => {
+          if (recPickWin === w) recPickWin = null;
+          if (!settled) {
+            settled = true;
+            recPickPending = null;
+            resolve({ ok: false, canceled: true });
+          }
+        });
+        w.loadFile(path.join(__dirname, "rec-overlay.html"), {
+          query: {
+            w: String(phys.width), h: String(phys.height),
+            dx: String(b.x), dy: String(b.y), dw: String(b.width), dh: String(b.height),
+            cam: prefs.cam ? "1" : "0", mic: prefs.mic ? "1" : "0"
+          }
+        }).then(() => {
+          if (settled || w.isDestroyed()) return;
+          try { w.show(); w.focus(); } catch {}
+        }).catch(err => finish({ ok: false, error: String((err && err.message) || err) }));
+      } catch (e) {
+        finish({ ok: false, error: String((e && e.message) || e) });
+      }
+    });
+  }
+
+  /* The window a recording-pick answer came from. Like shotSender, tests may
+     drive the channel through ipcMain directly (no sender); a real sender must
+     be the picker window itself. */
+  function recPickSender(e) {
+    try {
+      if (!e || !e.sender) return null;
+      return BrowserWindow.fromWebContents(e.sender);
+    } catch { return null; }
+  }
+
+  ipcMain.handle("capture:pickRegion", (_, opts) => openRecRegionPicker(opts));
+  ipcMain.on("rec:done", (e, payload) => {
+    if (!recPickPending) return;
+    const senderWin = recPickSender(e);
+    if (senderWin && senderWin !== recPickWin) return;
+    const pending = recPickPending;
+    const cam = payload && typeof payload.cam === "boolean" ? payload.cam : pending.cam;
+    const mic = payload && typeof payload.mic === "boolean" ? payload.mic : pending.mic;
+    if (payload && payload.full) {
+      pending.finish({ ok: true, full: true, region: { x: 0, y: 0, w: 1, h: 1 }, cam, mic });
+      return;
+    }
+    const region = sanitizeRegion(payload && (payload.region || payload));
+    if (!region) { pending.finish({ ok: false, error: "bad-region" }); return; }
+    pending.finish({ ok: true, full: false, region, cam, mic });
+  });
+  ipcMain.on("rec:cancel", e => {
+    if (!recPickPending) return;
+    const senderWin = recPickSender(e);
+    if (senderWin && senderWin !== recPickWin) return;
+    recPickPending.finish({ ok: false, canceled: true });
+  });
+
   /* Real host metrics for SYSTEM STATUS / CONNECTED NODES panels.
    * Cached ~1s: sys-status (2s) + net-io (1s) both call this. */
   let prevCpuTimes = null;
@@ -2948,7 +3081,8 @@ app.whenReady().then(() => {
     void automationHost.init({
       iconPath: APP_ICON,
       getAccent: () => { try { return loadCfg().theme || "blue"; } catch { return "blue"; } },
-      getLocale: () => { try { return loadCfg().language === "vi" ? "vi" : "en"; } catch { return "en"; } },
+      /* The interface is English-only; ignore any legacy language value in settings.json. */
+      getLocale: () => "en",
       onReady: () => { try { refreshTrayMenu(); } catch {} }
     });
   }

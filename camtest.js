@@ -30,6 +30,18 @@ if (process.env.CAMTEST_USERDATA) {
 require("./main.js"); // real IPC handlers (captures, settings, content protection)
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
+/* Recording now opens an area picker first; accept full screen here. */
+async function pickFullScreen() {
+  for (let i = 0; i < 80; i++) {
+    const w = BrowserWindow.getAllWindows().find(x => !x.isDestroyed() && String(x.webContents.getURL()).includes("rec-overlay.html"));
+    if (w && !w.webContents.isLoading()) {
+      await w.webContents.executeJavaScript("document.getElementById('btnFull').click()").catch(() => {});
+      return true;
+    }
+    await wait(50);
+  }
+  return false;
+}
 let failed = false;
 function check(name, cond, extra) {
   console.log((cond ? "PASS" : "FAIL") + "  " + name + (extra !== undefined ? " :: " + JSON.stringify(extra) : ""));
@@ -238,6 +250,7 @@ app.whenReady().then(async () => {
       hidden.checked === true && hidden.on && hidden.on.ok === true && hidden.on.windows >= 1 && hidden.off.ok === true, hidden);
 
     await run(`document.getElementById('btnScreenRec').click()`);
+    check("recording opens the area picker first", await pickFullScreen());
     for (let i = 0; i < 40; i++) {
       const hud = await run(`!document.getElementById('recHud').hidden`);
       if (hud) break;
@@ -411,6 +424,7 @@ app.whenReady().then(async () => {
 
     await prun(SETUP);
     await prun(`document.getElementById('btnBubbleRec').click()`);
+    check("recording from the bubble also opens the area picker", await pickFullScreen());
     for (let i = 0; i < 40; i++) {
       if (await prun(`!document.getElementById('recHud').hidden`)) break;
       await wait(250);
@@ -523,6 +537,7 @@ app.whenReady().then(async () => {
     pip.setBounds({ x: 60, y: 60, width: 430, height: 700 });
     await wait(400);
     await prun(`document.getElementById('btnPipRec').click()`);
+    check("recording from the expanded bar opens the area picker", await pickFullScreen());
     for (let i = 0; i < 40; i++) {
       if (await prun(`!document.getElementById('recHud').hidden`)) break;
       await wait(250);

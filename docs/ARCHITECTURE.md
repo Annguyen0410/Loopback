@@ -1,6 +1,6 @@
 # Architecture
 
-This is the working map for Loopback 1.11.3. The goal is one desktop app with
+This is the working map for Loopback 1.12.0. The goal is one desktop app with
 clear ownership: chat, capture, monitor and the integrated TaskOrbit workspace
 share one tray, one installer and one user-data root, but do not reach into each
 other's storage or windows.
@@ -21,6 +21,9 @@ main.js                         Electron lifecycle, windows, IPC registration
 │   ├── portable-janitor.js    cleanup of old portable extraction
 │   ├── monitor-proxy.js       allowlisted feed proxy
 │   ├── monitor-scheduler.js   one owner per feed
+│   ├── textsel.js             on-screen text selection, tracking and clipboard
+│   ├── textsel-ocr.ps1        bundled RapidOCR helper with WinRT fallback
+│   ├── textsel-ocr/           native OCR runtime, models and licenses
 │   ├── automation-host.js     TaskOrbit lifecycle bridge
 │   ├── automation-window.js   the workspace window
 │   └── automation-migrate.js  one-way old TaskOrbit vault import
@@ -28,6 +31,7 @@ main.js                         Electron lifecycle, windows, IPC registration
 ├── src/renderer/              chat UI, split by feature (no bundler)
 ├── src/monitor/               hidden World Monitor page modules
 ├── src/shared/text.mjs        pure text/format helpers (no DOM, no Electron)
+├── src/shared/rec-geometry.mjs pure recording-region geometry (no DOM, no Electron)
 ├── src/automation/            TaskOrbit TypeScript source
 │   ├── shared/                IPC contract and shared types
 │   ├── main/                  services, DB, scheduler, vault

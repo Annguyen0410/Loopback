@@ -22,6 +22,7 @@ test('each page gets its own role, and only from this app folder', () => {
   assert.equal(policy.pageRole(fakeContents(root + '/quick.html'), APP), 'quick');
   assert.equal(policy.pageRole(fakeContents(root + '/review.html'), APP), 'review');
   assert.equal(policy.pageRole(fakeContents(root + '/shot-overlay.html'), APP), 'shot');
+  assert.equal(policy.pageRole(fakeContents(root + '/rec-overlay.html'), APP), 'rec');
   assert.equal(policy.pageRole(fakeContents(root + '/cam.html'), APP), 'cam');
 
   // Everything else is anonymous — including the app's own file opened from somewhere else.
@@ -45,6 +46,11 @@ test('window roles cannot reach another window\'s channels', () => {
   assert.equal(policy.channelAllowed('review:annotate', 'chat'), false);
   assert.equal(policy.channelAllowed('shot:done', 'shot'), true);
   assert.equal(policy.channelAllowed('shot:done', 'chat'), false);
+  assert.equal(policy.channelAllowed('capture:pickRegion', 'chat'), true);
+  assert.equal(policy.channelAllowed('capture:pickRegion', 'rec'), false);
+  assert.equal(policy.channelAllowed('rec:done', 'rec'), true);
+  assert.equal(policy.channelAllowed('rec:done', 'chat'), false);
+  assert.equal(policy.channelAllowed('rec:cancel', 'shot'), false);
   assert.equal(policy.channelAllowed('cam:dragTo', 'cam'), true);
   assert.equal(policy.channelAllowed('cam:frame', 'monitor'), false);
   assert.equal(policy.channelAllowed('some:new-channel', 'chat'), true, 'default is the chat windows');
@@ -60,6 +66,8 @@ test('permissions are granted per role, not to everyone', () => {
   assert.equal(policy.permissionAllowed('quick', 'media'), false);
   assert.equal(policy.permissionAllowed('review', 'clipboard-sanitized-write'), true);
   assert.equal(policy.permissionAllowed('cam', 'camera'), false);
+  assert.equal(policy.permissionAllowed('rec', 'media'), false);
+  assert.equal(policy.permissionAllowed('rec', 'display-capture'), false);
   assert.equal(policy.permissionAllowed(null, 'media'), false);
   assert.equal(policy.permissionAllowed('chat', 'geolocation'), false);
 });

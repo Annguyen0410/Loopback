@@ -12,6 +12,7 @@ import { toast } from "./toast.js";
 import { settings } from "./state.js";
 import { saveCfg } from "./settings.js";
 import * as camera from "./camera.js";
+import { normalizeRegion, isFullRegion, planRecordingFrame } from "../shared/rec-geometry.mjs";
 
 let mediaRecorder = null;
 let recChunks = [];
@@ -36,6 +37,8 @@ let previewVideo = null;
 let previewBadge = null;
 let overlayOpen = false;
 let frameTimer = null;
+let recRegion = null;   // normalized {x,y,w,h} area chosen for this recording (full = 0,0,1,1)
+let recPlan = null;     // current {sx,sy,sw,sh} crop in source-screen pixels
 /* Bumped every time a recording starts or ends: a camera that is still opening
    when the recording is stopped must not attach itself to the next one. */
 let recSession = 0;
@@ -180,7 +183,7 @@ function setRecUi(on) {
   document.querySelectorAll('[data-cap="rec"], #btnScreenRec').forEach(btn => {
     btn.classList.toggle("recording", on);
     btn.classList.toggle("busy", starting && !on);
-    btn.title = on ? "Stop recording" : "Record screen (mic + camera)";
+    btn.title = on ? "Stop recording" : "Record screen or area (camera + mic options)";
   });
   const hud = $("recHud");
   if (hud) hud.hidden = !on;
@@ -315,6 +318,8 @@ function stopTracks() {
     audioCtx = null;
   }
   if (canvas) { canvas.width = 0; canvas.height = 0; canvas = null; }
+  recRegion = null;
+  recPlan = null;
   closeCamOverlay();
   setAppHidden(false);
   setRecWindowUnthrottled(false);
@@ -414,6 +419,14 @@ function applyTrackEnable() {
 
 async function toggleMic() {
   if (!isRec && !starting) return;
+  if (!micStream) {
+    // The microphone was turned off before recording (or none was available):
+    // its audio is not in the recorder, so flipping the flag would lie.
+    micEnabled = false;
+    setToggleUi();
+    toast("Microphone is not in this recording — turn it on before starting", "Mic off");
+    return;
+  }
   micEnabled = !micEnabled;
   applyTrackEnable();
   toast(micEnabled ? "Mic on" : "Mic muted", micEnabled ? "Mic on" : "Mic off");
@@ -543,6 +556,28 @@ function getCam(ms = CAM_WAIT_MS) {
   return withTimeout(navigator.mediaDevices.getUserMedia({ video: camConstraint() }), ms);
 }
 
+function wantRecCam() { return settings.recCam !== false; }
+function wantRecMic() { return settings.recMic !== false; }
+
+/** Ask main for the area to record (full screen or a dragged rectangle) and
+ *  the camera/microphone states chosen before recording starts. */
+function pickRecordingArea() {
+  const cap = window.api && window.api.capture;
+  const opts = { cam: wantRecCam(), mic: wantRecMic() };
+  if (!cap || !cap.pickRegion) {
+    return Promise.resolve({
+      ok: true, full: true, region: { x: 0, y: 0, w: 1, h: 1 },
+      cam: opts.cam, mic: opts.mic
+    });
+  }
+  try { return Promise.resolve(cap.pickRegion(opts)); }
+  catch (e) { return Promise.resolve({ ok: false, error: String((e && e.message) || e) }); }
+}
+
+function clearRecBusy() {
+  document.querySelectorAll('[data-cap="rec"], #btnScreenRec').forEach(btn => btn.classList.remove("busy"));
+}
+
 async function startRec() {
   if (starting) return;
   if (isRec) { await stopRec(true); return; }
@@ -554,40 +589,80 @@ async function startRec() {
 
   starting = true;
   document.querySelectorAll('[data-cap="rec"], #btnScreenRec').forEach(btn => btn.classList.add("busy"));
-  // The click answers at once: the screen grab and the devices take a moment.
-  toast("Starting recording…", "Starting");
+  // The click answers at once: the area picker and the screen grab open
+  // together; camera/mic wait for the picker so they can stay untouched.
+  toast("Drag to choose the area, or record full screen", "Record area");
 
   const session = ++recSession;
-  /* Devices are asked for NOW, in parallel with the screen grab. Opening a
-     camera takes seconds on most machines (2.3 s measured here) and can take
-     much longer while another app holds it; the old flow awaited it after the
-     screen had already been captured, so the button looked dead (and the
-     desktop was already being captured) for all of that. */
-  const micP = getMic();
-  const camP = getCam();
-
   const fps = recFps();
+  /* The screen capture starts NOW (still inside the click, so the user gesture
+     is valid) in parallel with the area picker. The camera and microphone are
+     requested only after the picker answers: turning them off before recording
+     must not open the hardware (camera LED / mic indicator). */
+  let screenP;
   try {
-    screenStream = await navigator.mediaDevices.getDisplayMedia({
+    screenP = Promise.resolve(navigator.mediaDevices.getDisplayMedia({
       video: {
         frameRate: { ideal: fps, max: fps },
         // Chromium draws the pointer into the captured surface when asked.
         cursor: wantCursor() ? "always" : "never"
       },
       audio: true
-    });
+    })).then(stream => ({ stream }), error => ({ error }));
   } catch (e) {
+    screenP = Promise.resolve({ error: e });
+  }
+
+  let picked = null;
+  try { picked = await pickRecordingArea(); }
+  catch (e) { picked = { ok: false, error: String((e && e.message) || e) }; }
+
+  if (session !== recSession || !picked || !picked.ok) {
+    // Cancelled before recording rolled: a stream that arrives late is stopped
+    // here so no screen capture keeps running for nothing.
+    screenP.then(r => { if (r && r.stream) stopStream(r.stream); }).catch(() => {});
+    if (session === recSession) {
+      recRegion = null;
+      starting = false;
+      clearRecBusy();
+      camEnabled = micEnabled = true;
+      setToggleUi();
+      if (picked && picked.error) toast("Recording failed: " + picked.error, "Rec failed");
+      else if (picked && picked.canceled) toast("Recording cancelled", "Cancelled");
+    }
+    return;
+  }
+
+  const camWanted = picked.cam !== false;
+  const micWanted = picked.mic !== false;
+  if (settings.recCam !== camWanted || settings.recMic !== micWanted) {
+    // Remember what was chosen before recording so the mini panel and the next
+    // picker start from the same states.
+    settings.recCam = camWanted;
+    settings.recMic = micWanted;
+    saveCfg();
+  }
+  recRegion = normalizeRegion(picked.region || (picked.full ? { x: 0, y: 0, w: 1, h: 1 } : null));
+
+  const screenRes = await screenP;
+  if (session !== recSession) {
+    if (screenRes && screenRes.stream) stopStream(screenRes.stream);
+    return;
+  }
+  if (!screenRes || !screenRes.stream) {
+    recRegion = null;
     starting = false;
-    document.querySelectorAll('[data-cap="rec"], #btnScreenRec').forEach(btn => btn.classList.remove("busy"));
-    // A recording that never started must not leave a device open.
-    micP.then(stopStream);
-    camP.then(stopStream);
+    clearRecBusy();
+    camEnabled = micEnabled = true;
+    setToggleUi();
+    const e = screenRes && screenRes.error;
     toast(
       e && e.name === "NotAllowedError" ? "Screen capture cancelled" : "Screen capture failed: " + ((e && e.name) || "error"),
       e && e.name === "NotAllowedError" ? "Cancelled" : "Capture failed"
     );
     return;
   }
+  screenStream = screenRes.stream;
 
   // Keep the app's own windows out of the recording before anything rolls,
   // and keep this window's timers running at full speed for the duration.
@@ -595,40 +670,52 @@ async function startRec() {
   setRecWindowUnthrottled(true);
 
   /* Only the microphone is waited for — it answers in milliseconds and it has to
-     be in the mixed stream before MediaRecorder.start(). */
-  const mic = await micP;
+     be in the mixed stream before MediaRecorder.start(). It is not requested
+     at all when the user turned the microphone off before recording. */
+  const mic = micWanted ? await getMic() : null;
+  if (session !== recSession) {
+    stopStream(mic);
+    stopTracks();
+    return;
+  }
   // Keep the audio only: anything else a mic request may have opened would stay
   // live for the whole recording without being used by anyone.
   if (mic) mic.getVideoTracks().forEach(t => { try { t.stop(); } catch {} });
   micStream = mic && mic.getAudioTracks().length ? new MediaStream(mic.getAudioTracks()) : null;
-  micEnabled = !!micStream;
-  if (!micStream) toast("No microphone — recording video only", "Mic off");
+  micEnabled = micWanted && !!micStream;
+  if (micWanted && !micStream) toast("No microphone — recording video only", "Mic off");
 
   /* The camera joins the recording WHENEVER it is ready: the video is the
      canvas, not the camera track, so a late camera simply starts appearing in
-     the frames from that moment — the recording never waits for it. */
+     the frames from that moment — the recording never waits for it. It is not
+     requested at all when the user turned the camera off before recording
+     (the HUD camera button can still open it later mid-recording). */
   camEnabled = false;
-  camP.then(stream => {
-    if (session !== recSession) { stopStream(stream); return; } // recording already ended
-    // The camera button may already have opened the device while this was in flight.
-    if (camera.isLive()) { stopStream(stream); return; }
-    const camTracks = stream ? stream.getVideoTracks() : [];
-    if (!camTracks.length || !camera.attachStream(new MediaStream(camTracks))) {
-      // Never leave a camera open that nothing draws from — its light would stay on.
-      stopStream(stream);
-      toast("Camera unavailable — recording without it (the camera button adds it later)", "Cam off");
-      return;
-    }
-    camEnabled = true;
-    setToggleUi();
-    renderPreview();
-    /* One bubble per recording: when the camera was already live before the
-       recorder started, setRecUi(true) opens it below. Only a camera joining an
-       already-running recording opens it from here. */
-    if (isRec && useFloatingCam()) openCamOverlay();
-    startCamFrames();
-    try { if (window.api.cam) window.api.cam.state("on"); } catch {}
-  }).catch(() => {});
+  setToggleUi();
+  if (camWanted) {
+    const camP = getCam();
+    camP.then(stream => {
+      if (session !== recSession) { stopStream(stream); return; } // recording already ended
+      // The camera button may already have opened the device while this was in flight.
+      if (camera.isLive()) { stopStream(stream); return; }
+      const camTracks = stream ? stream.getVideoTracks() : [];
+      if (!camTracks.length || !camera.attachStream(new MediaStream(camTracks))) {
+        // Never leave a camera open that nothing draws from — its light would stay on.
+        stopStream(stream);
+        toast("Camera unavailable — recording without it (the camera button adds it later)", "Cam off");
+        return;
+      }
+      camEnabled = true;
+      setToggleUi();
+      renderPreview();
+      /* One bubble per recording: when the camera was already live before the
+         recorder started, setRecUi(true) opens it below. Only a camera joining an
+         already-running recording opens it from here. */
+      if (isRec && useFloatingCam()) openCamOverlay();
+      startCamFrames();
+      try { if (window.api.cam) window.api.cam.state("on"); } catch {}
+    }).catch(() => {});
+  }
 
   try {
     const screenVid = document.createElement("video");
@@ -640,15 +727,17 @@ async function startRec() {
     const sw = screenVid.videoWidth || 1280;
     const sh = screenVid.videoHeight || 720;
     const preset = recQuality();
-    // Record the screen scaled down to the preset height: fewer pixels to move
-    // each frame is what keeps 30/60 fps steady, and even dimensions keep every
-    // encoder happy.
-    const qScale = Math.min(1, preset.height / Math.max(1, sh));
+    /* Crop first (only the chosen area is drawn), then scale down to the
+       preset height. Even dimensions keep every encoder happy; a full-screen
+       region keeps the old output sizes exactly. */
+    const plan = planRecordingFrame({ videoW: sw, videoH: sh, region: recRegion, maxHeight: preset.height });
+    recPlan = { sx: plan.sx, sy: plan.sy, sw: plan.sw, sh: plan.sh };
     canvas = document.createElement("canvas");
-    canvas.width = Math.max(320, Math.round((sw * qScale) / 2) * 2);
-    canvas.height = Math.max(180, Math.round((sh * qScale) / 2) * 2);
+    canvas.width = plan.width;
+    canvas.height = plan.height;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("canvas 2d unavailable");
+    try { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "medium"; } catch {}
 
     // The camera bubble is painted from live state every frame, so moving or
     // resizing it (or turning the camera off) shows up in the video at once.
@@ -661,7 +750,10 @@ async function startRec() {
     const draw = () => {
       if (!screenStream || !canvas) return;
       try {
-        ctx.drawImage(screenVid, 0, 0, canvas.width, canvas.height);
+        const p = recPlan || { sx: 0, sy: 0, sw: screenVid.videoWidth || sw, sh: screenVid.videoHeight || sh };
+        // drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh): only the chosen crop
+        // reaches the recording canvas.
+        ctx.drawImage(screenVid, p.sx, p.sy, p.sw, p.sh, 0, 0, canvas.width, canvas.height);
         const camVid = camera.overlayVideo();
         if (camEnabled && camera.isLive() && camVid && camVid.videoWidth) {
           camera.drawCamBubble(ctx, camVid, camera.camRect(
@@ -737,8 +829,14 @@ async function startRec() {
     setRecUi(true);
     setToggleUi();
     renderPreview();
+    const bits = [];
+    if (micEnabled) bits.push("mic");
+    if (camEnabled) bits.push("cam");
+    const areaNote = recRegion && !isFullRegion(recRegion)
+      ? ` · area ${canvas.width}×${canvas.height}`
+      : "";
     toast(
-      camEnabled ? "Recording (screen + cam + mic)" : "Recording started",
+      (bits.length ? "Recording (screen + " + bits.join(" + ") + ")" : "Recording started") + areaNote,
       "REC started"
     );
 
@@ -749,6 +847,7 @@ async function startRec() {
     recSession++; // a camera still opening must not join a recording that failed
     stopTracks();
     starting = false;
+    clearRecBusy();
     mediaRecorder = null;
     setRecUi(false);
     toast("Recording failed: " + ((e && e.message) || e.name || "error"), "Rec failed");

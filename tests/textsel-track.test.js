@@ -15,6 +15,14 @@ test('normalize ignores case and punctuation', () => {
   assert.equal(normalize('  WORLD!! '), 'world');
   assert.equal(normalize(''), '');
   assert.equal(normalize(null), '');
+  assert.equal(normalize('user@example.com'), 'userexamplecom');
+  assert.equal(normalize('API_KEY'), 'apikey');
+});
+
+test('normalize keeps symbols for symbol-only tokens', () => {
+  assert.equal(normalize('+'), '+');
+  assert.equal(normalize('=>'), '=>');
+  assert.equal(normalize('   '), '');
 });
 
 test('normalize folds Vietnamese diacritics so re-reads compare equal', () => {
@@ -72,6 +80,33 @@ test('locate ignores words corrupted beyond one misread', () => {
   const off = locate(refs, found, { x: 0, y: 0 });
   assert.equal(off.y, -120);
   assert.equal(off.matched, 2, 'the heavily corrupted word must not match');
+});
+
+test('locate matches a reference token split into adjacent OCR words', () => {
+  const ref = [
+    { text: 'API_KEY=v2.5.1', x: 100, y: 200, w: 120, h: 20 },
+    { text: 'Code', x: 230, y: 200, w: 40, h: 20 },
+    { text: 'user@example.com', x: 100, y: 240, w: 140, h: 20 }
+  ];
+  const found = [
+    { text: 'API', x: 100, y: 120, w: 30, h: 20 },
+    { text: 'KEY=v2.5.1', x: 134, y: 120, w: 86, h: 20 },
+    { text: 'Code', x: 230, y: 120, w: 40, h: 20 },
+    { text: 'user@example.com', x: 100, y: 160, w: 140, h: 20 }
+  ];
+  const off = locate(ref, found, { x: 0, y: 0 });
+  assert.deepEqual(off, { x: 0, y: -80, matched: 3 });
+});
+
+test('locate follows text containing digits and special characters', () => {
+  const ref = [
+    { text: '$19.99', x: 100, y: 200, w: 45, h: 20 },
+    { text: '#42', x: 160, y: 200, w: 25, h: 20 },
+    { text: '100%', x: 195, y: 200, w: 45, h: 20 }
+  ];
+  const found = ref.map(r => ({ ...r, x: r.x + 40, y: r.y - 90 }));
+  const off = locate(ref, found, { x: 0, y: 0 });
+  assert.deepEqual(off, { x: 40, y: -90, matched: 3 });
 });
 
 test('locate follows text that flips accents between reads', () => {
@@ -153,6 +188,16 @@ test('trackRegion widens the band vertically and clips to the limit', () => {
   assert.deepEqual(trackRegion(region, { x: 0, y: 450, width: 1920, height: 600 }, 100),
     { x: 100, y: 450, width: 300, height: 190 });
   assert.equal(trackRegion(region, { x: 0, y: 0, width: 50, height: 50 }, 100), null);
+});
+
+test('trackRegion adds horizontal context around a narrow word when asked', () => {
+  const region = { x: 100, y: 500, width: 30, height: 20 };
+  assert.deepEqual(trackRegion(region, { x: 0, y: 0, width: 1920, height: 1080 }, 100, 32),
+    { x: 68, y: 400, width: 94, height: 220 });
+  // Context is clipped at the screen edge too.
+  assert.deepEqual(trackRegion({ x: 10, y: 500, width: 30, height: 20 },
+    { x: 0, y: 0, width: 1920, height: 1080 }, 100, 32),
+    { x: 0, y: 400, width: 72, height: 220 });
 });
 
 test('copyChord fires once on the Ctrl+C rising edge only', () => {

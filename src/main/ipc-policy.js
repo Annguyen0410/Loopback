@@ -82,8 +82,9 @@ const ROLE_CHANNELS = {
   'pip:getorient': CHAT,
   'pip:getstate': CHAT,
 
-  /* Screenshots. Only the full-screen picker reports a selection. */
+  /* Screenshots + recording area. Only the full-screen pickers report a selection. */
   'capture:startShot': CHAT,
+  'capture:pickRegion': CHAT,
   'capture:list': CHAT,
   'capture:save': CHAT,
   'capture:delete': CHAT,
@@ -96,6 +97,8 @@ const ROLE_CHANNELS = {
   'shot:done': ['shot'],
   'shot:cancel': ['shot'],
   'shot:painted': ['shot'],
+  'rec:done': ['rec'],
+  'rec:cancel': ['rec'],
 
   /* The review card owns its own five buttons and nothing else. */
   'review:bytes': ['review'],
@@ -154,6 +157,7 @@ const PAGE_ROLES = {
   'monitor.html': 'monitor',
   'quick.html': 'quick',
   'shot-overlay.html': 'shot',
+  'rec-overlay.html': 'rec',
   'review.html': 'review',
   'cam.html': 'cam',
   'automation.html': 'automation'
@@ -184,6 +188,7 @@ const ROLE_PERMISSIONS = {
   review: new Set(['clipboard-sanitized-write']),
   quick: new Set(),
   shot: new Set(),
+  rec: new Set(),
   cam: new Set(),
   // The workspace only needs the clipboard guard; no camera, microphone or notifications.
   automation: new Set(['clipboard-sanitized-write'])

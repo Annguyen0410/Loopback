@@ -58,7 +58,7 @@ Loopback is MIT-licensed and built by [An Nguyen (@Annguyen0410)](https://github
 - **Message actions** — react, reply, copy, copy Markdown, save file, pin, edit, delete. The context menu is keyboard-driven and stays inside the window.
 - **Global search** — `Ctrl+Shift+F` searches every chat and attachment name, with highlighted snippets and jump-to-message. `Ctrl+F` searches inside the current chat. Matching ignores Vietnamese accents.
 - **16 themes** — Blue, Purple, Pink, Green, Orange, Red, Teal, Gradient, Sunset, Ocean, Forest, Candy, Mono, Galaxy, Aurora and Coffee, with adjusted contrast and calmer accent colors.
-- **English interface throughout** — UI, automation workspace, phone PWA and World Monitor content are English.
+- **English interface throughout** — UI, automation workspace, phone PWA, World Monitor content and the default OCR language are English.
 
 ### Floating bar, screenshots and recording
 
@@ -66,7 +66,8 @@ Loopback is MIT-licensed and built by [An Nguyen (@Annguyen0410)](https://github
 - **Tray-first workflow** — closing windows keeps Loopback running in the system tray when enabled; start with Windows (hidden) is supported.
 - **Region screenshots** — a full-screen picker opens only when the image is painted; the review card offers Download, Copy, Save as…, Show in folder, Delete, minimize, and an inline note that is baked into the image.
 - **Screenshot naming** — `dd-mm-yyyy_hh-mm-ss-shot.png`; images and recordings live in the media library and capture folder.
-- **Screen recording** — HUD with pause/resume, camera bubble with optional microphone, selectable display/device, and compact output.
+- **Screen recording** — choose full screen or drag a crop region (everything outside the crop is dimmed), toggle camera and microphone before recording, then use the HUD for pause/resume, camera bubble with optional microphone, selectable display/device, quality/fps and compact output.
+- **On-screen text selection** — force-highlight and copy text from other apps and blocked pages; the selection follows scrolling and recognises English words, digits and punctuation with the bundled RapidOCR engine.
 - **Quick note popup** — `Ctrl+Alt+N` captures a thought without opening the main window.
 
 ### Desktop integrations
@@ -100,7 +101,7 @@ The renderer can only read status, request a check, install an already verified 
 Silent manual upgrade from PowerShell:
 
 ```powershell
-Start-Process ".\Loopback-Setup-1.11.3.exe" -ArgumentList "/S" -Wait
+Start-Process ".\Loopback-Setup-1.12.0.exe" -ArgumentList "/S" -Wait
 ```
 
 Check the installed version:

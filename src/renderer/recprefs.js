@@ -44,6 +44,10 @@ export function syncRecPrefsUi() {
   if (fSeg) fSeg.querySelectorAll(".seg-btn").forEach(b => b.classList.toggle("active", Number(b.dataset.fps) === fpsValue()));
   const cur = $("miniCursor");
   if (cur) cur.checked = settings.recCursor !== false;
+  const recCam = $("miniRecCam");
+  if (recCam) recCam.checked = settings.recCam !== false;
+  const recMic = $("miniRecMic");
+  if (recMic) recMic.checked = settings.recMic !== false;
 }
 
 async function readDevices() {
@@ -178,6 +182,22 @@ export function initRecPrefs() {
     settings.micDeviceId = mic.value || "";
     saveCfg();
     toast("Microphone: " + (mic.selectedOptions[0] ? mic.selectedOptions[0].textContent : "default"), "Mic set");
+  });
+
+  const recCam = $("miniRecCam");
+  if (recCam) recCam.addEventListener("change", () => {
+    settings.recCam = recCam.checked;
+    saveCfg();
+    toast(recCam.checked ? "Camera will be on before recording" : "Camera will be off before recording",
+      recCam.checked ? "Cam on" : "Cam off");
+  });
+
+  const recMic = $("miniRecMic");
+  if (recMic) recMic.addEventListener("change", () => {
+    settings.recMic = recMic.checked;
+    saveCfg();
+    toast(recMic.checked ? "Microphone will be on before recording" : "Microphone will be off before recording",
+      recMic.checked ? "Mic on" : "Mic off");
   });
 
   syncRecPrefsUi();
